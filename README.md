@@ -1,20 +1,163 @@
 # AutoCAD MCP (macOS)
 
-A local MCP server that lets Claude draw in AutoCAD for Mac. Claude builds DXF files with
-ezdxf, previews them as PNG, and opens them in AutoCAD 2027.
+An MCP server that lets an AI assistant (Claude Code, Claude Desktop, or any MCP client) draw in
+**AutoCAD for Mac**. The assistant builds and edits DXF drawings with [ezdxf](https://ezdxf.mozman.at/),
+renders PNG previews so it can check its own work, and opens the result in AutoCAD.
 
-Registered in Claude Code (user scope):
+It runs locally on your Mac. No cloud service and no API keys are needed.
 
-    claude mcp add autocad --scope user -- uv run --directory ~/autocad-mcp autocad-mcp
+## How it works
 
-Drawings are saved to `~/AutoCAD-Claude` (override with `AUTOCAD_MCP_DIR`).
+1. The assistant creates or opens a `.dxf` file (saved in `~/AutoCAD-Claude` by default).
+2. It adds layers and shapes (lines, circles, text, dimensions, hatches, blocks...).
+3. Every edit saves the DXF automatically.
+4. It calls `preview` to get a PNG of the drawing and look at it.
+5. It calls `open_in_autocad` to open the file in AutoCAD for Mac.
+
+## Requirements
+
+- macOS
+- Python 3.12 or newer
+- [uv](https://docs.astral.sh/uv/) (Python package manager)
+- AutoCAD for Mac (default app name: `AutoCAD 2027`). AutoCAD is only needed for `open_in_autocad`;
+  drawing and previewing work without it.
+- An MCP client, such as Claude Code or Claude Desktop
+
+## Install
+
+```bash
+# 1. Install uv if you don't have it
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# 2. Download this repo
+git clone https://github.com/kirpajeet12/autocad-mcp.git ~/autocad-mcp
+cd ~/autocad-mcp
+
+# 3. Install the dependencies
+uv sync
+```
+
+Check that it starts (it waits for an MCP client on stdin; press Ctrl+C to stop):
+
+```bash
+uv run --directory ~/autocad-mcp autocad-mcp
+```
+
+## Connect it to your AI client
+
+### Claude Code
+
+```bash
+claude mcp add autocad --scope user -- uv run --directory ~/autocad-mcp autocad-mcp
+```
+
+Then run `claude mcp list` to confirm `autocad` is connected.
+
+### Claude Desktop (or another MCP client)
+
+Add this to your client's MCP config (for Claude Desktop:
+`~/Library/Application Support/Claude/claude_desktop_config.json`). Use the full path to your
+home folder and to `uv` (find it with `which uv`):
+
+```json
+{
+  "mcpServers": {
+    "autocad": {
+      "command": "/Users/YOUR_NAME/.local/bin/uv",
+      "args": ["run", "--directory", "/Users/YOUR_NAME/autocad-mcp", "autocad-mcp"]
+    }
+  }
+}
+```
+
+Restart the client after editing the config.
+
+## Configuration
+
+Set these environment variables (for example in the `env` block of your MCP config) to change
+the defaults:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `AUTOCAD_MCP_DIR` | `~/AutoCAD-Claude` | Folder where drawings are saved and listed |
+| `AUTOCAD_APP` | `AutoCAD 2027` | Name of the AutoCAD app to open files with (e.g. `AutoCAD 2026`) |
+
+Example:
+
+```json
+"env": { "AUTOCAD_MCP_DIR": "/Users/YOUR_NAME/Drawings", "AUTOCAD_APP": "AutoCAD 2026" }
+```
 
 ## Tools
-new_drawing, open_drawing, list_drawings, drawing_info, add_layer, add_entities (line, circle,
-arc, polyline, rectangle, text, mtext, dimension, hatch, point), list_entities, delete_entities,
-transform_entities (move/rotate/scale/copy), set_entity_props, create_block, insert_block,
-preview (PNG), open_in_autocad, save_as.
+
+| Tool | What it does |
+| --- | --- |
+| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless |
+| `open_drawing(path)` | Open an existing DXF and make it current |
+| `list_drawings()` | List DXF files in the drawings folder |
+| `drawing_info()` | Path, units, layers, entity counts and extents of the current drawing |
+| `add_layer(name, color, linetype, lineweight)` | Create or update a layer |
+| `add_entities(entities)` | Add many shapes in one call (see below) |
+| `list_entities(layer, entity_type, limit)` | List shapes with their geometry and handles |
+| `delete_entities(handles)` | Delete shapes by handle |
+| `transform_entities(handles, ...)` | Move, rotate, scale or copy shapes |
+| `set_entity_props(handles, ...)` | Change layer, color or other properties |
+| `create_block(name, entities, base_point)` | Define a reusable block |
+| `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
+| `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
+| `open_in_autocad()` | Save and open the drawing in AutoCAD for Mac |
+| `save_as(name)` | Save under a new name and make that the current file |
+
+### Shapes for `add_entities`
+
+Each item is an object with a `type` and its fields. `layer`, `color` and `linetype` are optional
+on all of them.
+
+- `line`: `start [x,y]`, `end [x,y]`
+- `circle`: `center`, `radius`
+- `arc`: `center`, `radius`, `start_angle`, `end_angle` (degrees, counter-clockwise)
+- `polyline`: `points [[x,y], ...]`, `closed`
+- `rectangle`: `corner [x,y]` (lower-left), `width`, `height`
+- `text`: `text`, `position`, `height`, `rotation`
+- `mtext`: `text` (use `\P` for a new line), `position` (top-left), `height`, `width`
+- `dimension`: `p1`, `p2` (measured points), `base` (where the dimension line goes), `angle`
+  (0 horizontal, 90 vertical; leave out to align with p1 to p2), `text_height` (optional)
+- `hatch`: `points` (closed boundary), `pattern` (`SOLID`, `ANSI31`, ...), `scale`
+- `point`: `position`
+
+Colors can be AutoCAD color numbers (1 red, 2 yellow, 3 green, 4 cyan, 5 blue, 6 magenta,
+7 white/black, 8 gray) or names like `"red"`.
+
+## Example usage
+
+Ask your assistant in plain English:
+
+> Draw a 4000 x 3000 mm room with a 900 mm door opening on the bottom wall, add dimensions,
+> show me a preview, then open it in AutoCAD.
+
+Behind the scenes it calls the tools like this:
+
+```json
+new_drawing   {"name": "room", "units": "mm"}
+add_layer     {"name": "WALLS", "color": 7, "lineweight": 50}
+add_layer     {"name": "DIMS", "color": "cyan"}
+add_entities  {"entities": [
+  {"type": "polyline", "points": [[900,0],[4000,0],[4000,3000],[0,3000],[0,0]], "layer": "WALLS"},
+  {"type": "arc", "center": [0,0], "radius": 900, "start_angle": 0, "end_angle": 90, "layer": "WALLS"},
+  {"type": "dimension", "p1": [0,0], "p2": [4000,0], "base": [0,-500], "angle": 0, "layer": "DIMS"},
+  {"type": "dimension", "p1": [4000,0], "p2": [4000,3000], "base": [4500,0], "angle": 90, "layer": "DIMS"},
+  {"type": "text", "text": "ROOM 101", "position": [1600,1500], "height": 200}
+]}
+preview         {}
+open_in_autocad {}
+```
+
+The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
 
 ## Limits
-- Works on DXF files. For a DWG, save it as DXF in AutoCAD first.
-- Not live: Claude edits the file and AutoCAD reloads it (close the tab and reopen it, or run REOPEN).
+
+- Works with **DXF** files. For a DWG, open it in AutoCAD and use File > Save As > DXF first.
+- Not live: the server edits the file and AutoCAD shows it when opened. If the drawing is already
+  open in AutoCAD, close that tab and open it again (or run `REOPEN`) to see the latest changes.
+- The first `open_in_autocad` call starts AutoCAD and waits about 20 seconds before opening the file.
+- One drawing is open at a time per server session.
