@@ -1,6 +1,6 @@
 """Check what a real DWG loses in the AutoCAD connector's round trip, without changing it.
 
-    uv run --directory <autocad-mcp folder> python dwg_check.py "<drawing.dwg>"
+    uv run --directory <autocad-mcp folder> python scripts/dwg_check.py "<drawing.dwg>"
 
 Opens the DWG through the connector (the same way Cursor does), saves it straight back as a new DWG,
 reopens that, and compares the two readings: layouts, entity types per layout, layers, xrefs,
@@ -23,7 +23,7 @@ import ezdxf
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-CONNECTOR_DIR = Path(sys.prefix).parent  # the autocad-mcp folder `uv run --directory` points at
+CONNECTOR_DIR = Path(__file__).resolve().parents[1]  # the autocad-mcp checkout this script is in
 
 
 def sha256(path: Path) -> str:
@@ -47,7 +47,7 @@ def reading(dxf: Path) -> dict:
     return out
 
 
-async def run(steps: list[tuple[str, dict]], work: Path) -> list[str]:
+async def session(steps: list[tuple[str, dict]], work: Path) -> tuple[list[str], str | None]:
     params = StdioServerParameters(
         command="uv", args=["run", "--quiet", "--directory", str(CONNECTOR_DIR), "autocad-mcp"],
         env={**os.environ, "AUTOCAD_MCP_DIR": str(work)},
@@ -59,24 +59,40 @@ async def run(steps: list[tuple[str, dict]], work: Path) -> list[str]:
             res = await s.call_tool(tool, args)
             text = " ".join(c.text for c in res.content if getattr(c, "type", "") == "text")
             if res.is_error:
-                raise SystemExit(f"{tool} failed: {text}")
+                return out, f"{tool} failed: {text}"
+            if tool == "open_drawing" and not text.startswith("Read DWG"):
+                return out, text  # e.g. the ODA File Converter is not installed
             out.append(text)
-        return out
+        return out, None
+
+
+def run(steps: list[tuple[str, dict]], work: Path) -> list[str]:
+    # exit outside the session: a SystemExit inside it surfaces as an ExceptionGroup traceback
+    out, error = asyncio.run(session(steps, work))
+    if error:
+        raise SystemExit(error)
+    return out
+
+
+def working_file(info: str) -> Path:
+    return Path(next(line for line in info.splitlines() if line.startswith("File: "))[6:])
 
 
 def main() -> None:
     if len(sys.argv) != 2 or not sys.argv[1].lower().endswith(".dwg"):
         raise SystemExit(__doc__)
     original = Path(sys.argv[1]).expanduser().resolve()
+    if not original.is_file():
+        raise SystemExit(f"File not found: {original}")
     before_hash = sha256(original)
     with tempfile.TemporaryDirectory(prefix="dwg-check-") as tmp:
         work = Path(tmp)
-        first = asyncio.run(run([("open_drawing", {"path": str(original)}), ("drawing_info", {}),
-                                 ("save_as_dwg", {"name": "roundtrip.dwg"})], work))
-        second = asyncio.run(run([("open_drawing", {"path": str(work / "roundtrip.dwg")})], work))
-        copies = sorted(p for p in work.glob("*.dxf") if not p.name.startswith("roundtrip"))
-        from_original = copies[0]
-        from_roundtrip = next(work.glob("roundtrip*.dxf"))
+        first = run([("open_drawing", {"path": str(original)}), ("drawing_info", {}),
+                                 ("save_as_dwg", {"name": "roundtrip.dwg"})], work)
+        second = run([("open_drawing", {"path": str(work / "roundtrip.dwg")}),
+                                  ("drawing_info", {})], work)
+        from_original = working_file(first[1])
+        from_roundtrip = working_file(second[1])
         a, b = reading(from_original), reading(from_roundtrip)
 
         print(f"Drawing: {original.name}")
