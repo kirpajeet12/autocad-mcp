@@ -1,0 +1,61 @@
+name: Bug report
+description: Something doesn't work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't include drawings or paths you can't share publicly.
+        For security problems, use [private reporting](https://github.com/kirpajeet12/autocad-mcp/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you asked the assistant, which tool call failed, and the error or result.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. new_drawing {"name": "test"}
+        2. add_entities {...}
+        3. ...
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows 11, Windows 10, macOS, Linux, Other]
+    validations:
+      required: true
+  - type: input
+    id: autocad
+    attributes:
+      label: AutoCAD version
+      placeholder: AutoCAD 2026, AutoCAD LT 2025, AutoCAD for Mac 2027, not installed...
+  - type: dropdown
+    id: client
+    attributes:
+      label: AI client
+      options: [Claude Code (plugin), Claude Code (manual), Claude Desktop, Cursor, Grok, Other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DXF Drafter version
+      description: From pyproject.toml or the plugin list.
+      placeholder: "0.3.0"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Server output, client MCP logs, or a preview image.
+      render: text
