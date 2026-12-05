@@ -9,10 +9,12 @@ dependencies = [
     "ezdxf>=1.4.5",
     "matplotlib>=3.11.2",
     "mcp>=2.3.0",
+    "vercel>=0.13.4",
 ]
 
 [project.scripts]
 autocad-mcp = "autocad_mcp:main"
+dxf-drafter-hosted = "autocad_mcp.hosted:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
@@ -31,3 +33,7 @@ environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+
+[tool.vercel]
+# Hosted connector on Vercel: the ASGI app in src/autocad_mcp/hosted.py
+entrypoint = "autocad_mcp.hosted:app"

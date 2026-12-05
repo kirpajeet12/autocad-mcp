@@ -2,7 +2,9 @@
 
 _Last updated: 5 December 2026_
 
-DXF Drafter (the `autocad-mcp` server and its Claude plugin) runs entirely on your own computer (Windows or Mac).
+DXF Drafter comes in two forms: a local plugin (the `autocad-mcp` server) that runs entirely
+on your own computer (Windows or Mac), and a hosted connector that runs on a server. The
+sections below cover the local plugin; the hosted connector has its own section at the end.
 
 ## Data collection
 
@@ -37,6 +39,18 @@ pinned by `uv.lock`.
 ## Data retention
 
 Drawings stay on your computer until you delete them. The plugin keeps no other data.
+
+## Hosted connector
+
+- **What it stores:** the drawings you create or import, as DXF files, each under a random
+  id. No accounts, names, emails, IP-based profiles or conversation text are stored.
+- **Logs:** standard web server request logs (time, path, status code) used only to keep
+  the service running. They are not shared or sold.
+- **Retention:** drawings are deleted automatically after 72 hours. Download links stop
+  working when the drawing is deleted.
+- **Sharing:** nothing is shared with third parties, apart from the hosting provider that
+  runs the server. Anyone who has a drawing's download link can download that drawing, so
+  only share links you mean to share.
 
 ## Contact
 

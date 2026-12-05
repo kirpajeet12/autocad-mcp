@@ -52,6 +52,8 @@ CI runs all of this on Ubuntu, Windows and macOS for every push and pull request
 | `src/autocad_mcp/solids.py` | 3D shapes, measurements and the 3D preview |
 | `src/autocad_mcp/dwg.py` | DWG conversion through the ODA File Converter |
 | `src/autocad_mcp/launcher.py` | Finding and starting AutoCAD on Windows and macOS |
+| `src/autocad_mcp/hosted.py` | The hosted remote connector (Streamable HTTP) |
+| `deploy/aws/`, `Dockerfile` | Deploying the hosted connector |
 | `skills/` | Claude skills shipped with the plugin |
 | `.claude-plugin/`, `.cursor-plugin/`, `mcp.json` | Plugin manifests for Claude Code and Cursor |
 | `tests/`, `scripts/` | Unit tests and smoke tests |

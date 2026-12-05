@@ -19,6 +19,8 @@ All notable changes to this project are listed here. The format follows
 - 3D modelling: `add_3d_shapes`, `preview_3d`, `measure_3d`, `set_view`, as meshes or 3DSOLIDs.
 - Skills `cad-3d-modeling` and `cad-drawing-revision`, and a Cursor plugin manifest.
 - CI on Ubuntu, Windows and macOS, including real DWG round trips.
+- Hosted remote connector (`src/autocad_mcp/hosted.py`) for Claude on the web and mobile, with
+  an AWS Lambda + S3 deployment in `deploy/aws/` and a Dockerfile.
 
 ### Changed
 - Opening a drawing always makes a working copy; files are never overwritten.

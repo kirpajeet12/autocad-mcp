@@ -94,6 +94,12 @@ Then add the server to your client. For Claude Desktop, put this in
 }
 ```
 
+### Claude on the web or mobile (hosted, no install)
+
+A hosted version runs in the cloud and draws without AutoCAD: it keeps each drawing on the server
+for 72 hours and gives you a DXF download link. It is available as a custom connector, and its
+Claude directory listing is in review. See [docs/hosted.md](docs/hosted.md).
+
 Step-by-step setup for every client, Windows paths and all settings are in
 **[docs/installation.md](docs/installation.md)**.
 
@@ -147,6 +153,7 @@ Details: [docs/installation.md#configuration](docs/installation.md#configuration
 | [Installation](docs/installation.md) | Claude Code, Claude Desktop, Cursor and Grok setup on Windows and macOS, plus all settings |
 | [Tools reference](docs/tools.md) | Every tool, the 2D and 3D shape formats, and examples |
 | [DWG files](docs/dwg.md) | Installing the ODA File Converter, the DWG workflow, checking a real DWG |
+| [Hosted version](docs/hosted.md) | The remote connector: its tools, running and deploying it, settings |
 | [How it works](docs/how-it-works.md) | Working copies, what is never overwritten, and current limits |
 | [Publishing](docs/publishing.md) | For maintainers: listing the plugin in marketplaces |
 | [Changelog](CHANGELOG.md) | What changed in each version |
@@ -167,7 +174,8 @@ No. Opening a DXF or DWG makes a working copy in the drawings folder, and saving
 new file. See [How it works](docs/how-it-works.md#your-original-files-are-never-changed).
 
 **Does my drawing leave my computer?**
-The server makes no network requests and collects nothing. Tool results, including preview
+Not with the local server: it makes no network requests and collects nothing. The hosted
+version stores the drawings you make on its server for 72 hours and nothing else. Tool results, including preview
 images, go to your AI client as part of your conversation, under that client's own privacy terms.
 
 **Can it read DWG files?**
