@@ -248,10 +248,13 @@ def _check_id(drawing_id: str) -> None:
 
 def _read_doc(data: bytes) -> Drawing:
     import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".dxf") as f:
+    # delete=False + unlink: Windows can't reopen a NamedTemporaryFile while it is open.
+    with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as f:
         f.write(data)
-        f.flush()
+    try:
         return ezdxf.readfile(f.name)
+    finally:
+        os.unlink(f.name)
 
 
 def _load(drawing_id: str) -> Drawing:
