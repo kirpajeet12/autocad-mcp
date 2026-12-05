@@ -27,6 +27,65 @@ It runs locally on your computer. No cloud service and no API keys are needed.
 - An MCP client, such as Cursor, Claude Code, Claude Desktop or Grok
 - Optional, for DWG files: the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter)
 
+## Install in Cursor (plugin)
+
+The repo is a Cursor plugin: it bundles the MCP server (`mcp.json`) and a
+`cad-drawing-revision` skill that walks the assistant through revising a drawing safely.
+
+**Before installing**, install [uv](https://docs.astral.sh/uv/) (step 1 of [Install](#install)
+below); the plugin runs the server with `uv`. For DWG files, also install the
+[ODA File Converter](#install-the-oda-file-converter).
+
+### From the Cursor Marketplace
+
+Once the plugin is listed, find **autocad-mcp** in the [Cursor Marketplace](https://cursor.com/marketplace)
+and install it. The first start downloads Python 3.12 (if needed) and the dependencies into the
+plugin folder (a few hundred MB unpacked), which can take a few minutes on a slow connection.
+If the server shows as failed the first time, wait and reload the window.
+
+### Test it locally before it is listed
+
+Clone the repo into Cursor's local plugin folder, then restart Cursor (or run
+**Developer: Reload Window**).
+
+macOS:
+
+```bash
+mkdir -p ~/.cursor/plugins/local
+git clone https://github.com/kirpajeet12/autocad-mcp.git ~/.cursor/plugins/local/autocad-mcp
+```
+
+Windows (PowerShell):
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor\plugins\local" | Out-Null
+git clone https://github.com/kirpajeet12/autocad-mcp.git "$env:USERPROFILE\.cursor\plugins\local\autocad-mcp"
+```
+
+Add `--branch <branch-name>` to `git clone` to try an unmerged branch. The server shows up as
+`plugin-autocad-mcp-autocad`. Remove any manual `autocad` entry from your `mcp.json` so you don't
+run two copies.
+
+### Plugin settings
+
+The plugin declares no plugin variables. Cursor's plugin variables are set once per team in the
+dashboard, but the AutoCAD path, the ODA File Converter path and the drawings folder differ per
+machine (and between Windows and macOS). So they stay ordinary environment variables, and the
+defaults usually need no setup: AutoCAD and the ODA File Converter are found in their standard
+install folders, and drawings go to `~/AutoCAD-Claude`.
+
+To override them on one machine, set user environment variables
+([Configuration](#configuration) lists them) and restart Cursor:
+
+- Windows: `setx AUTOCAD_APP "C:\Program Files\Autodesk\AutoCAD 2026\acad.exe"` (likewise
+  `ODAFC_PATH`, `AUTOCAD_MCP_DIR`).
+- macOS: add `export AUTOCAD_APP="AutoCAD 2026"` to `~/.zshrc` (Cursor reads your shell
+  environment when it starts), or run `launchctl setenv AUTOCAD_APP "AutoCAD 2026"` for the
+  current login session.
+
+If a setting isn't picked up, use the manual Cursor setup below with an `env` block instead of
+the plugin.
+
 ## Install
 
 ### Windows (PowerShell)
@@ -77,7 +136,7 @@ In the examples below, replace `YOUR_NAME` with your user name. On Windows the r
 `C:\Users\YOUR_NAME\autocad-mcp` (in JSON, write each `\` as `\\`); on macOS it is
 `/Users/YOUR_NAME/autocad-mcp`.
 
-### Cursor
+### Cursor (manual setup, without the plugin)
 
 Add the server to `.cursor/mcp.json` in your project (or to `~/.cursor/mcp.json`, which is
 `C:\Users\YOUR_NAME\.cursor\mcp.json` on Windows, to use it in every project).
@@ -367,9 +426,33 @@ can still work with DWGs by saving them as DXF in AutoCAD (File > Save As > DXF)
 uv sync
 uv run pytest                          # unit tests (AutoCAD and OS calls are mocked)
 uv run python scripts/smoke_stdio.py   # start the server over stdio and call its tools
+uv run python scripts/smoke_plugin.py  # launch it from a copied plugin folder like Cursor does
 ```
+
+`tests/test_plugin.py` checks the plugin manifest, `mcp.json`, logo and skills against the Cursor
+plugin rules.
 
 The real DWG round-trip test runs only when the ODA File Converter is installed and is skipped
 otherwise. CI runs everything on Ubuntu, Windows and macOS (`.github/workflows/ci.yml`); the `dwg`
 job downloads and installs the ODA File Converter on each runner (set the repository variable
 `SKIP_ODA_CI=true` to turn it off).
+
+## Publishing to the Cursor Marketplace
+
+For the repository owner:
+
+1. Merge the work into the default branch (`master`) of the public repo
+   <https://github.com/kirpajeet12/autocad-mcp>.
+2. Choose a license: add a `LICENSE` file and a matching `"license"` field (for example `"MIT"`)
+   to `.cursor-plugin/plugin.json`. Without a license, others have no right to use the code.
+3. Run `uv run pytest` and test the plugin locally on Windows and macOS (see
+   [Test it locally](#test-it-locally-before-it-is-listed)).
+4. Submit the repository URL at <https://cursor.com/marketplace/publish>. The Cursor team reviews
+   submissions.
+5. For updates, raise `version` in both `pyproject.toml` and `.cursor-plugin/plugin.json` (a test
+   checks they match) and push to the default branch.
+
+## Trademarks
+
+AutoCAD is a registered trademark of Autodesk, Inc. This project is not affiliated with or
+endorsed by Autodesk. The ODA File Converter is a product of the Open Design Alliance.
