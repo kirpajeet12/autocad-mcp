@@ -4,6 +4,11 @@ optional real round-trip that runs only when the ODA File Converter is installed
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
 
 import ezdxf
 import pytest
@@ -143,6 +148,28 @@ def test_configure_not_installed_message(platform):
         dwg.configure(fake(platform, (), WIN_ENV if platform == "win32" else {}))
     msg = str(exc.value)
     assert dwg.ODA_URL in msg and "Save As > DXF" in msg and "ODAFC_PATH" in msg
+
+
+def test_configure_linux_replaces_ezdxf_fixed_wait_display(restore_ezdxf_options, monkeypatch):
+    from ezdxf.addons import odafc
+    monkeypatch.setattr(odafc, "_linux_dummy_display", odafc._linux_dummy_display)
+    which = {"ODAFileConverter": "/usr/bin/ODAFileConverter", "Xvfb": "/usr/bin/Xvfb"}
+    dwg.configure(fake("linux", (), {}, which))
+    assert odafc._linux_dummy_display is dwg.xvfb_display
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") and shutil.which("Xvfb")),
+                    reason="needs Xvfb on Linux")
+def test_xvfb_display_is_ready_and_cleaned_up():
+    with dwg.xvfb_display() as display:
+        assert re.fullmatch(r":\d+", display)
+        socket = Path(f"/tmp/.X11-unix/X{display[1:]}")
+        assert socket.exists()
+    for _ in range(50):
+        if not socket.exists():
+            break
+        time.sleep(0.1)
+    assert not socket.exists()
 
 
 def test_configure_linux_needs_xvfb_or_display(restore_ezdxf_options):

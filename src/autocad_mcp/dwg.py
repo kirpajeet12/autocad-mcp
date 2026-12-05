@@ -7,10 +7,15 @@ conversion, and exports always go to a file name that does not exist yet.
 from __future__ import annotations
 
 import ntpath
+import os
 import posixpath
 import re
+import select
 import shutil
+import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
 
@@ -96,7 +101,43 @@ def configure(s: System | None = None) -> str:
             "desktop session.")
     ezdxf.options.set("odafc-addon",
                       "win_exec_path" if s.platform == "win32" else "unix_exec_path", path)
+    if s.platform.startswith("linux"):
+        from ezdxf.addons import odafc
+        # ezdxf starts Xvfb and waits a fixed 0.1 s, so on a busy machine the converter
+        # can start before the display is ready and abort; wait for Xvfb to report ready.
+        odafc._linux_dummy_display = xvfb_display
     return path
+
+
+@contextmanager
+def xvfb_display(timeout: float = 15) -> Iterator[str]:
+    """X display for the converter: a private Xvfb (ready before yielding), else $DISPLAY."""
+    if not shutil.which("Xvfb"):
+        yield os.environ.get("DISPLAY", "")
+        return
+    read_fd, write_fd = os.pipe()
+    proc = subprocess.Popen(
+        ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", "800x600x24", "-nolisten", "tcp"],
+        pass_fds=(write_fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    os.close(write_fd)
+    try:
+        number = b""
+        # Xvfb writes the display number once it accepts connections
+        while not number.endswith(b"\n"):
+            ready, _, _ = select.select([read_fd], [], [], timeout)
+            chunk = os.read(read_fd, 16) if ready else b""
+            if not chunk:
+                raise DWGUnavailable("Xvfb did not start, so the ODA File Converter can't run.")
+            number += chunk
+        yield f":{number.decode().strip()}"
+    finally:
+        os.close(read_fd)
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def normalize_version(version: str) -> str:
