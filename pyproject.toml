@@ -1,7 +1,7 @@
 [project]
 name = "autocad-mcp"
 version = "0.1.0"
-description = "Add your description here"
+description = "MCP server for drawing DXF files and opening them in AutoCAD on Windows and macOS"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

@@ -1,29 +1,55 @@
-# AutoCAD MCP (macOS)
+# AutoCAD MCP (Windows and macOS)
 
-An MCP server that lets an AI assistant (Claude Code, Claude Desktop, or any MCP client) draw in
-**AutoCAD for Mac**. The assistant builds and edits DXF drawings with [ezdxf](https://ezdxf.mozman.at/),
-renders PNG previews so it can check its own work, and opens the result in AutoCAD.
+An MCP server that lets an AI assistant (Cursor, Claude Code, Claude Desktop, Grok, or any MCP
+client) draw in **AutoCAD on Windows or Mac**. The assistant builds and edits DXF drawings with
+[ezdxf](https://ezdxf.mozman.at/), renders PNG previews so it can check its own work, and opens
+the result in AutoCAD.
 
-It runs locally on your Mac. No cloud service and no API keys are needed.
+It runs locally on your computer. No cloud service and no API keys are needed.
 
 ## How it works
 
-1. The assistant creates or opens a `.dxf` file (saved in `~/AutoCAD-Claude` by default).
+1. The assistant creates or opens a `.dxf` file (saved in `~/AutoCAD-Claude` by default, which is
+   `C:\Users\YOUR_NAME\AutoCAD-Claude` on Windows).
 2. It adds layers and shapes (lines, circles, text, dimensions, hatches, blocks...).
 3. Every edit saves the DXF automatically.
 4. It calls `preview` to get a PNG of the drawing and look at it.
-5. It calls `open_in_autocad` to open the file in AutoCAD for Mac.
+5. It calls `open_in_autocad` to open the file in AutoCAD.
 
 ## Requirements
 
-- macOS
-- Python 3.12 or newer
+- Windows 10/11 or macOS
+- Python 3.12 or newer (uv can install it for you)
 - [uv](https://docs.astral.sh/uv/) (Python package manager)
-- AutoCAD for Mac (default app name: `AutoCAD 2027`). AutoCAD is only needed for `open_in_autocad`;
-  drawing and previewing work without it.
-- An MCP client, such as Claude Code or Claude Desktop
+- AutoCAD (or AutoCAD LT) for Windows, or AutoCAD for Mac. AutoCAD is only needed for
+  `open_in_autocad`; drawing and previewing work without it (also on Linux).
+- An MCP client, such as Cursor, Claude Code, Claude Desktop or Grok
 
 ## Install
+
+### Windows (PowerShell)
+
+```powershell
+# 1. Install uv if you don't have it (or: winget install --id=astral-sh.uv -e)
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+# Close and reopen PowerShell so `uv` is on PATH, then check:
+uv --version
+
+# 2. Download this repo
+git clone https://github.com/kirpajeet12/autocad-mcp.git $HOME\autocad-mcp
+cd $HOME\autocad-mcp
+
+# 3. Install the dependencies (downloads Python 3.12 if needed)
+uv sync
+```
+
+Check that it starts (it waits for an MCP client on stdin; press Ctrl+C to stop):
+
+```powershell
+uv run --directory $HOME\autocad-mcp autocad-mcp
+```
+
+### macOS
 
 ```bash
 # 1. Install uv if you don't have it
@@ -45,19 +71,104 @@ uv run --directory ~/autocad-mcp autocad-mcp
 
 ## Connect it to your AI client
 
+In the examples below, replace `YOUR_NAME` with your user name. On Windows the repo path is
+`C:\Users\YOUR_NAME\autocad-mcp` (in JSON, write each `\` as `\\`); on macOS it is
+`/Users/YOUR_NAME/autocad-mcp`.
+
+### Cursor
+
+Add the server to `.cursor/mcp.json` in your project (or to `~/.cursor/mcp.json`, which is
+`C:\Users\YOUR_NAME\.cursor\mcp.json` on Windows, to use it in every project).
+
+Windows:
+
+```json
+{
+  "mcpServers": {
+    "autocad": {
+      "command": "uv",
+      "args": ["run", "--directory", "C:\\Users\\YOUR_NAME\\autocad-mcp", "autocad-mcp"],
+      "env": { "AUTOCAD_APP": "C:\\Program Files\\Autodesk\\AutoCAD 2026\\acad.exe" }
+    }
+  }
+}
+```
+
+macOS:
+
+```json
+{
+  "mcpServers": {
+    "autocad": {
+      "command": "uv",
+      "args": ["run", "--directory", "/Users/YOUR_NAME/autocad-mcp", "autocad-mcp"],
+      "env": { "AUTOCAD_APP": "AutoCAD 2027" }
+    }
+  }
+}
+```
+
+The `env` block is optional (see [Configuration](#configuration)). If Cursor can't find `uv`, use
+its full path: run `where.exe uv` (Windows, usually `C:\Users\YOUR_NAME\.local\bin\uv.exe`) or
+`which uv` (macOS, usually `/Users/YOUR_NAME/.local/bin/uv`). Then open Cursor Settings > MCP and
+check that `autocad` shows a green dot.
+
 ### Claude Code
+
+Windows (PowerShell):
+
+```powershell
+claude mcp add autocad --scope user -- uv run --directory C:\Users\YOUR_NAME\autocad-mcp autocad-mcp
+```
+
+macOS:
 
 ```bash
 claude mcp add autocad --scope user -- uv run --directory ~/autocad-mcp autocad-mcp
 ```
 
-Then run `claude mcp list` to confirm `autocad` is connected.
+Add settings with `-e`, for example `-e AUTOCAD_APP="C:\Program Files\Autodesk\AutoCAD 2026\acad.exe"`
+(put `-e` before `--`). Then run `claude mcp list` to confirm `autocad` is connected.
+
+### Grok
+
+Windows (PowerShell):
+
+```powershell
+grok mcp add autocad -- uv run --directory C:\Users\YOUR_NAME\autocad-mcp autocad-mcp
+```
+
+macOS:
+
+```bash
+grok mcp add autocad -- uv run --directory ~/autocad-mcp autocad-mcp
+```
+
+Add settings with `-e KEY=value` before `--` (one `-e` per variable). Use `grok mcp list` to see it
+and `grok mcp doctor autocad` to check that it connects. Pass `--scope project` to save it in the
+project's `.grok/config.toml` instead of `~/.grok/config.toml`.
 
 ### Claude Desktop (or another MCP client)
 
-Add this to your client's MCP config (for Claude Desktop:
-`~/Library/Application Support/Claude/claude_desktop_config.json`). Use the full path to your
-home folder and to `uv` (find it with `which uv`):
+Add this to your client's MCP config. For Claude Desktop the file is
+`%APPDATA%\Claude\claude_desktop_config.json` on Windows and
+`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS. Use full paths to
+`uv` and to the repo (find `uv` with `where.exe uv` or `which uv`):
+
+Windows:
+
+```json
+{
+  "mcpServers": {
+    "autocad": {
+      "command": "C:\\Users\\YOUR_NAME\\.local\\bin\\uv.exe",
+      "args": ["run", "--directory", "C:\\Users\\YOUR_NAME\\autocad-mcp", "autocad-mcp"]
+    }
+  }
+}
+```
+
+macOS:
 
 ```json
 {
@@ -79,14 +190,36 @@ the defaults:
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `AUTOCAD_MCP_DIR` | `~/AutoCAD-Claude` | Folder where drawings are saved and listed |
-| `AUTOCAD_APP` | `AutoCAD 2027` | Name of the AutoCAD app to open files with (e.g. `AutoCAD 2026`) |
+| `AUTOCAD_MCP_DIR` | `~/AutoCAD-Claude` | Folder where drawings are saved and listed. `~` and environment variables such as `%USERPROFILE%` are expanded |
+| `AUTOCAD_APP` | `AutoCAD 2027` | Which AutoCAD to open files with (see below) |
+| `AUTOCAD_STARTUP_WAIT` | `20` | Seconds to wait after starting AutoCAD when it was not already running |
 
-Example:
+### `AUTOCAD_APP`
+
+**macOS:** the name of the AutoCAD app in `/Applications`, for example `AutoCAD 2026`.
 
 ```json
 "env": { "AUTOCAD_MCP_DIR": "/Users/YOUR_NAME/Drawings", "AUTOCAD_APP": "AutoCAD 2026" }
 ```
+
+**Windows:** any of these:
+
+- the full path to `acad.exe` (or `acadlt.exe` for AutoCAD LT), e.g.
+  `C:\Program Files\Autodesk\AutoCAD 2026\acad.exe`
+- the AutoCAD install folder, e.g. `D:\Autodesk\AutoCAD 2026`
+- the folder name under `C:\Program Files\Autodesk`, e.g. `AutoCAD 2026` or `AutoCAD LT 2026`
+
+```json
+"env": {
+  "AUTOCAD_MCP_DIR": "D:\\Projects\\Drawings",
+  "AUTOCAD_APP": "C:\\Program Files\\Autodesk\\AutoCAD 2026\\acad.exe"
+}
+```
+
+If `AUTOCAD_APP` is not set or doesn't match an installed AutoCAD, the server picks the newest
+AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same year), then
+`acad.exe` on `PATH`. If none is found, it opens the file with whatever app Windows uses for
+`.dxf` files, and tells the assistant where the file was saved.
 
 ## Tools
 
@@ -105,7 +238,7 @@ Example:
 | `create_block(name, entities, base_point)` | Define a reusable block |
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
 | `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
-| `open_in_autocad()` | Save and open the drawing in AutoCAD for Mac |
+| `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
 | `save_as(name)` | Save under a new name and make that the current file |
 
 ### Shapes for `add_entities`
@@ -159,5 +292,24 @@ The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
 - Works with **DXF** files. For a DWG, open it in AutoCAD and use File > Save As > DXF first.
 - Not live: the server edits the file and AutoCAD shows it when opened. If the drawing is already
   open in AutoCAD, close that tab and open it again (or run `REOPEN`) to see the latest changes.
-- The first `open_in_autocad` call starts AutoCAD and waits about 20 seconds before opening the file.
+  On Windows, a file that is open in another program may be locked; the server then reports that
+  it can't save and suggests closing the file or using `save_as`.
+- When AutoCAD isn't running, the first `open_in_autocad` call starts it and waits about 20
+  seconds (`AUTOCAD_STARTUP_WAIT`). On Mac, AutoCAD is started first and the file is opened after
+  the wait. On Windows, the file is passed to `acad.exe` at startup.
+- On Windows, if AutoCAD is already running and `.dxf` files open in AutoCAD by default, the file
+  opens in the running AutoCAD. Otherwise a new AutoCAD window (session) is started.
+- File names with characters that Windows doesn't allow (`< > : " | ? *`) are saved with `_`
+  instead, so drawings can be shared between Windows and Mac.
+- `open_in_autocad` works on Windows and macOS only. On Linux it returns the path of the saved DXF.
 - One drawing is open at a time per server session.
+
+## Development
+
+```bash
+uv sync
+uv run pytest                          # unit tests (AutoCAD and OS calls are mocked)
+uv run python scripts/smoke_stdio.py   # start the server over stdio and call its tools
+```
+
+CI runs both on Ubuntu, Windows and macOS (`.github/workflows/ci.yml`).
