@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Unit tests
+        run: uv run pytest -v
+
+      - name: MCP stdio smoke test
+        run: uv run python scripts/smoke_stdio.py
+        timeout-minutes: 5
+
+      - name: Cursor plugin launch test (copied plugin folder, mcp.json as Cursor runs it)
+        run: uv run python scripts/smoke_plugin.py
+        timeout-minutes: 15
+
+      - name: Cursor plugin first install (empty uv cache, all packages downloaded)
+        run: uv run python scripts/smoke_plugin.py
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/cold-uv-cache
+        timeout-minutes: 15
+
+  # Real DWG round-trips with the free ODA File Converter, downloaded from opendesign.com
+  # (anonymous download, no account). Review ODA's terms before relying on this; set the
+  # repository variable SKIP_ODA_CI=true to turn the job off.
+  dwg:
+    name: dwg ${{ matrix.os }}
+    if: vars.SKIP_ODA_CI != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      REQUIRE_ODA: "1"
+      ODA_GET: https://www.opendesign.com/guestfiles/get?filename=
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install ODA File Converter (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 -o /tmp/oda.deb "${ODA_GET}ODAFileConverter_QT6_lnxX64_11dll.deb"
+          sudo apt-get update -q
+          # libopengl0, libegl1 and libxkbcommon-x11-0 are needed but not declared by the package
+          sudo apt-get install -y -q /tmp/oda.deb xvfb libopengl0 libegl1 libxkbcommon-x11-0
+
+      - name: Install ODA File Converter (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          arch=$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)
+          curl -fsSL --retry 3 -o /tmp/oda.pkg "${ODA_GET}ODAFileConverter_QT6_macOsX_${arch}_15.0dll.pkg"
+          sudo installer -pkg /tmp/oda.pkg -target /
+          ls -d /Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter
+
+      - name: Install ODA File Converter (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "$env:ODA_GET`ODAFileConverter_QT6_vc16_amd64dll.msi" -OutFile "$env:RUNNER_TEMP\oda.msi"
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @(
+            '/i', "$env:RUNNER_TEMP\oda.msi", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\oda-msi.log")
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\oda-msi.log" -Tail 50; exit $p.ExitCode }
+          Get-ChildItem 'C:\Program Files\ODA' -Recurse -Filter ODAFileConverter.exe | Select-Object -ExpandProperty FullName
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: DWG tests with the real converter
+        run: uv run pytest -v -rs tests/test_dwg.py
+
+      - name: MCP stdio smoke test with DWG
+        run: uv run python scripts/smoke_stdio.py
+        timeout-minutes: 5
+
+      - name: dwg_check on a generated DWG (run as the README shows)
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          uv run --directory "$GITHUB_WORKSPACE" python scripts/make_sample_dwg.py "$RUNNER_TEMP/Sample E-101.dwg"
+          uv run --directory "$GITHUB_WORKSPACE" python scripts/dwg_check.py "$RUNNER_TEMP/Sample E-101.dwg" | tee dwg_check.txt
+          grep -q "Original file unchanged: yes" dwg_check.txt
+          grep -q "^  nothing" dwg_check.txt || { echo "::error::the round trip changed the sample drawing"; exit 1; }
+        timeout-minutes: 5

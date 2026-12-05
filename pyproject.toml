@@ -1,7 +1,7 @@
 [project]
 name = "autocad-mcp"
-version = "0.2.0"
-description = "MCP server that lets Claude draw DXF drawings and open them in AutoCAD for Mac"
+version = "0.3.0"
+description = "MCP server that lets Claude draw 2D and 3D DXF/DWG drawings and open them in AutoCAD on Windows and macOS"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
@@ -20,9 +20,19 @@ dxf-drafter-hosted = "autocad_mcp.hosted:main"
 requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
 
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
 [tool.uv]
-# macOS for the local plugin, Linux for the hosted server. Skipping Windows keeps uv.lock small.
-environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+# Desktop AutoCAD runs on Windows and macOS; Linux is for CI and the hosted server.
+# Limiting the platforms keeps uv.lock small enough for plugin directory review.
+environments = [
+    "sys_platform == 'darwin'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [tool.vercel]
 # Hosted connector on Vercel: the ASGI app in src/autocad_mcp/hosted.py

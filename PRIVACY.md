@@ -3,8 +3,8 @@
 _Last updated: 5 December 2026_
 
 DXF Drafter comes in two forms: a local plugin (the `autocad-mcp` server) that runs entirely
-on your own Mac, and a hosted connector that runs on a server. The sections below cover the
-local plugin; the hosted connector has its own section at the end.
+on your own computer (Windows or Mac), and a hosted connector that runs on a server. The
+sections below cover the local plugin; the hosted connector has its own section at the end.
 
 ## Data collection
 
@@ -15,13 +15,16 @@ accounts and asks for no API keys.
 
 The server reads and writes only:
 
-- DXF drawing files that you or Claude create or open, saved in your drawings folder
+- DXF drawing files that you or Claude create, saved in your drawings folder
   (`~/AutoCAD-Claude` by default, or the folder you set), or at a path you give it.
+- DXF and DWG files you ask it to open. These are only read: edits go to a working copy
+  in the drawings folder. DWG files are converted by the ODA File Converter, if you have
+  installed it, which runs locally.
 - Nothing else. Preview images are rendered in memory and returned to Claude; they are not
   saved to disk.
 
-`open_in_autocad` asks macOS to open the current drawing in AutoCAD for Mac, using the
-`open` command. AutoCAD's own handling of the file is covered by Autodesk's privacy policy.
+`open_in_autocad` asks your operating system to open the current drawing in AutoCAD
+(the `open` command on Mac, or `acad.exe` / the Windows file association on Windows). AutoCAD's own handling of the file is covered by Autodesk's privacy policy.
 
 ## Third-party sharing
 
@@ -35,7 +38,7 @@ pinned by `uv.lock`.
 
 ## Data retention
 
-Drawings stay on your Mac until you delete them. The plugin keeps no other data.
+Drawings stay on your computer until you delete them. The plugin keeps no other data.
 
 ## Hosted connector
 

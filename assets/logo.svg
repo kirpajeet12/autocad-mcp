@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">autocad-mcp</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E3B7A"/>
+      <stop offset="1" stop-color="#1B6FC2"/>
+    </linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <path d="M16 0H0V16" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
+    </pattern>
+    <clipPath id="tile">
+      <rect width="256" height="256" rx="48"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <rect width="256" height="256" fill="url(#grid)"/>
+  </g>
+
+  <!-- drawn outline: a room with a door swing -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M96 196H196V84H60V148"/>
+  </g>
+  <path d="M60 148A48 48 0 0 1 108 196" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-dasharray="8 7" stroke-linecap="round"/>
+
+  <!-- dimension line -->
+  <g stroke="#9FD3FF" stroke-width="4" stroke-linecap="round">
+    <path d="M60 70V50M196 70V50M60 58H196"/>
+    <path d="M60 58L74 51M60 58L74 65M196 58L182 51M196 58L182 65" fill="none"/>
+  </g>
+
+  <!-- crosshair cursor -->
+  <g stroke="#FF9F1C" stroke-width="6" stroke-linecap="round">
+    <path d="M196 196H228M196 196V228M196 196H164M196 196V164"/>
+  </g>
+  <rect x="186" y="186" width="20" height="20" fill="none" stroke="#FF9F1C" stroke-width="5"/>
+</svg>
