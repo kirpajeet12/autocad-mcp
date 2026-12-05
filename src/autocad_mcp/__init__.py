@@ -1,14 +1,13 @@
-"""AutoCAD MCP server for macOS.
+"""AutoCAD MCP server for macOS and Windows.
 
 Claude builds and edits DXF drawings with ezdxf, renders PNG previews so it can
-see its own work, and opens the result in AutoCAD for Mac.
+see its own work, and opens the result in AutoCAD.
 """
 
 from __future__ import annotations
 
 import math
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -17,17 +16,20 @@ from ezdxf import bbox, colors
 from ezdxf.document import Drawing
 from mcp.server.mcpserver import Image, MCPServer
 
+from autocad_mcp import launcher
+
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
 
 DRAWINGS_DIR = Path(os.environ.get("AUTOCAD_MCP_DIR", Path.home() / "AutoCAD-Claude"))
 AUTOCAD_APP = os.environ.get("AUTOCAD_APP", "AutoCAD 2027")
+STARTUP_WAIT = float(os.environ.get("AUTOCAD_STARTUP_WAIT", "20"))
 UNITS = {"unitless": 0, "in": 1, "ft": 2, "mm": 4, "cm": 5, "m": 6}
 
 mcp = MCPServer(
     "autocad",
     instructions=(
-        "Draw in AutoCAD on macOS. Workflow: new_drawing or open_drawing -> add_layer -> "
+        "Draw in AutoCAD on macOS or Windows. Workflow: new_drawing or open_drawing -> add_layer -> "
         "add_entities (batch many shapes in one call) -> preview (look at the PNG to check "
         "your work) -> open_in_autocad. Every edit auto-saves the DXF. Coordinates are in the "
         "drawing's units. Entities are identified by their handle (hex string)."
@@ -393,20 +395,11 @@ def preview(width_px: int = 1600, dark: bool = False) -> Image:
 
 @mcp.tool()
 def open_in_autocad() -> str:
-    """Save and open the current drawing in AutoCAD for Mac. If it is already open in
-    AutoCAD, close it there first (or use REOPEN) to see the latest changes."""
-    import time
+    """Save and open the current drawing in AutoCAD (macOS or Windows). If it is already
+    open in AutoCAD, close it there first (or use REOPEN) to see the latest changes."""
     _require()
     _save()
-    running = subprocess.run(["pgrep", "-f", f"{AUTOCAD_APP}.app/Contents/MacOS"],
-                             capture_output=True).returncode == 0
-    if not running:  # a cold launch drops the file, so start AutoCAD first and wait
-        subprocess.run(["open", "-a", AUTOCAD_APP], check=True)
-        time.sleep(20)
-    r = subprocess.run(["open", "-a", AUTOCAD_APP, str(_path)], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr.strip() or "Failed to launch AutoCAD")
-    return f"Opened {_path} in {AUTOCAD_APP}"
+    return launcher.open_in_autocad(_path, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
 
 
 @mcp.tool()
