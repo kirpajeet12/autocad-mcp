@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 WINDOWS_EXES = ("acad.exe", "acadlt.exe")
-# Executables that mean "the .dxf file association already opens AutoCAD".
+# Executables that mean "the file association already opens AutoCAD".
 _AUTOCAD_HANDLERS = {"acad.exe", "acadlt.exe", "aclauncher.exe"}
 _YEAR = re.compile(r"AutoCAD(?: LT)? (\d{4})", re.IGNORECASE)
 
@@ -30,8 +30,9 @@ _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
-def _windows_dxf_handler() -> str | None:
-    """Executable Windows uses to open a .dxf (honours the user's per-user choice)."""
+def _windows_file_handler(ext: str) -> str | None:
+    """Executable Windows uses to open files with extension `ext`, e.g. ".dxf"
+    (honours the user's per-user choice)."""
     if sys.platform != "win32":
         return None
     try:
@@ -41,7 +42,7 @@ def _windows_dxf_handler() -> str | None:
         size = ctypes.c_ulong(len(buf))
         assocstr_executable = 2
         hr = ctypes.windll.shlwapi.AssocQueryStringW(  # type: ignore[attr-defined]
-            0, assocstr_executable, ".dxf", "open", buf, ctypes.byref(size))
+            0, assocstr_executable, ext, "open", buf, ctypes.byref(size))
         return buf.value if hr == 0 and buf.value else None
     except Exception:
         return None
@@ -59,7 +60,7 @@ class System:
     sleep: Callable[[float], None] = time.sleep
     is_file: Callable[[str], bool] = os.path.isfile
     glob: Callable[[str], list[str]] = _glob.glob
-    dxf_handler: Callable[[], str | None] = _windows_dxf_handler
+    file_handler: Callable[[str], str | None] = _windows_file_handler
 
 
 def open_in_autocad(path: Path, app: str, startup_wait: float = 20,
@@ -156,25 +157,26 @@ def _spawn(argv: list[str], s: System) -> None:
 def _open_windows(path: Path, app: str, wait: float, s: System) -> str:
     target = str(path)
     acad = find_autocad_windows(app, s)
-    handler = s.dxf_handler()
+    ext = path.suffix.lower() or ".dxf"
+    handler = s.file_handler(ext)
     handler_name = ntpath.basename(handler).lower() if handler else ""
     handler_is_acad = handler_name in _AUTOCAD_HANDLERS
-    # With no app registered for .dxf, Windows reports OpenWith.exe (the "choose an app" dialog).
+    # With no app registered for the extension, Windows reports OpenWith.exe (the "choose an app" dialog).
     no_association = handler_name == "openwith.exe"
 
     if acad is None:
         hint = (r"Set AUTOCAD_APP to the full path of acad.exe (e.g. "
                 r"C:\Program Files\Autodesk\AutoCAD 2026\acad.exe).")
         if no_association:
-            return (f"AutoCAD was not found and no app is set to open .dxf files. {hint} "
+            return (f"AutoCAD was not found and no app is set to open {ext} files. {hint} "
                     f"The drawing is saved at {path}.")
         if s.startfile is not None:
             try:
                 s.startfile(target)
             except OSError as exc:
-                return (f"AutoCAD was not found and no app is set to open .dxf files "
+                return (f"AutoCAD was not found and no app is set to open {ext} files "
                         f"({exc}). {hint} The drawing is saved at {path}.")
-            used = "AutoCAD" if handler_is_acad else (handler or "the default .dxf app")
+            used = "AutoCAD" if handler_is_acad else (handler or f"the default {ext} app")
             return (f"AutoCAD was not found in the usual install folders; opened {path} "
                     f"with {used} via the Windows file association. {hint}")
         return f"AutoCAD was not found. {hint} The drawing is saved at {path}."
@@ -191,7 +193,7 @@ def _open_windows(path: Path, app: str, wait: float, s: System) -> str:
         except OSError as exc:
             return f"Could not launch {acad}: {exc}. The drawing is saved at {path}."
         return (f"Opened {path} in a new AutoCAD session ({acad}). To reuse the running "
-                f"session instead, make AutoCAD the default app for .dxf files.")
+                f"session instead, make AutoCAD the default app for {ext} files.")
 
     try:
         _spawn([acad, target], s)

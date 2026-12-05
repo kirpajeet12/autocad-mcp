@@ -36,6 +36,7 @@ class Fake:
         self.popens: list[tuple[list[str], dict]] = []
         self.started: list[str] = []
         self.sleeps: list[float] = []
+        self.handler_exts: list[str] = []
         if has_startfile is None:
             has_startfile = platform == "win32"
         self.system = System(
@@ -49,7 +50,7 @@ class Fake:
             sleep=self.sleeps.append,
             is_file=lambda p: p in self.files,
             glob=self.glob,
-            dxf_handler=lambda: self.handler,
+            file_handler=self.file_handler,
         )
 
     def run(self, argv, **kw):
@@ -76,6 +77,10 @@ class Fake:
         self.popens.append((argv, kw))
         self.running.add(argv[0].rsplit("\\", 1)[-1])
         return object()
+
+    def file_handler(self, ext):
+        self.handler_exts.append(ext)
+        return self.handler
 
     def startfile(self, path):
         if self.startfile_error:
@@ -234,6 +239,14 @@ def test_win_not_found_with_open_with_dialog_handler_does_not_pop_dialog():
     msg = f.open()
     assert f.started == []
     assert "no app is set to open .dxf files" in msg and str(DXF) in msg
+
+
+def test_win_association_is_checked_for_the_files_extension():
+    f = Fake("win32", files={ACAD_2027}, running={"acad.exe"}, handler=LAUNCHER)
+    dwg = PureWindowsPath(r"C:\Users\eng\AutoCAD-Claude\Plan rev B.dwg")
+    f.open(path=dwg)
+    assert f.handler_exts == [".dwg"]
+    assert f.started == [str(dwg)]
 
 
 def test_win_not_found_without_startfile_returns_message():

@@ -1,7 +1,8 @@
 """AutoCAD MCP server for macOS and Windows.
 
 Claude builds and edits DXF drawings with ezdxf, renders PNG previews so it can
-see its own work, and opens the result in AutoCAD.
+see its own work, and opens the result in AutoCAD. DWG files are read and written
+through the ODA File Converter.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from ezdxf import bbox, colors
 from ezdxf.document import Drawing
 from mcp.server.mcpserver import Image, MCPServer
 
-from autocad_mcp import launcher
+from autocad_mcp import dwg, launcher
 
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
@@ -34,12 +35,18 @@ mcp = MCPServer(
         "Draw in AutoCAD on macOS or Windows. Workflow: new_drawing or open_drawing -> add_layer -> "
         "add_entities (batch many shapes in one call) -> preview (look at the PNG to check "
         "your work) -> open_in_autocad. Every edit auto-saves the DXF. Coordinates are in the "
-        "drawing's units. Entities are identified by their handle (hex string)."
+        "drawing's units. Entities are identified by their handle (hex string). DWG: "
+        "open_drawing reads a .dwg into a working DXF copy (the DWG is never changed); "
+        "save_as_dwg writes a new DWG revision."
     ),
 )
 
 _doc: Drawing | None = None
 _path: Path | None = None
+_source_dwg: Path | None = None  # DWG the current drawing was read from (never written)
+_source_dwg_version: str | None = None
+_edits = 0  # incremented on every saved edit
+_last_dwg: tuple[Path, int] | None = None  # last save_as_dwg target and _edits at that time
 
 
 # ---------- helpers ----------
@@ -50,7 +57,10 @@ def _require() -> Drawing:
     return _doc
 
 
-def _save() -> None:
+def _save(edit: bool = True) -> None:
+    global _edits
+    if edit:
+        _edits += 1
     if _doc is not None and _path is not None:
         from ezdxf import zoom
         if len(_doc.modelspace()):
@@ -79,15 +89,26 @@ def _safe_filename(name: str) -> str:
     return name
 
 
-def _resolve(name_or_path: str, for_write: bool = False) -> Path:
+def _resolve(name_or_path: str, for_write: bool = False, suffix: str = ".dxf") -> Path:
     p = Path(name_or_path).expanduser()
     if not p.is_absolute():
         p = DRAWINGS_DIR / p
     if for_write:
         p = p.with_name(_safe_filename(p.name))
-    if p.suffix.lower() != ".dxf":
-        p = p.with_suffix(".dxf")
+    if p.suffix.lower() != suffix:
+        p = p.with_suffix(suffix)
     return p
+
+
+def _is_dwg(name: str) -> bool:
+    return Path(name).suffix.lower() == ".dwg"
+
+
+def _set_current(doc: Drawing, path: Path, source_dwg: Path | None = None,
+                 source_version: str | None = None) -> None:
+    global _doc, _path, _source_dwg, _source_dwg_version, _last_dwg
+    _doc, _path = doc, path
+    _source_dwg, _source_dwg_version, _last_dwg = source_dwg, source_version, None
 
 
 def _attribs(spec: dict) -> dict:
@@ -197,39 +218,57 @@ def _describe(e) -> dict:
 @mcp.tool()
 def new_drawing(name: str, units: str = "mm") -> str:
     """Create a new empty drawing (DXF, AutoCAD 2018 format) and make it current.
-    name: file name or path (saved under ~/AutoCAD-Claude by default).
+    name: file name or path (saved under ~/AutoCAD-Claude by default). A .dwg name
+    creates the working .dxf; call save_as_dwg to write the DWG.
     units: mm, cm, m, in, ft, or unitless."""
-    global _doc, _path
     path = _resolve(name, for_write=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = UNITS.get(units, 4)
     doc.header["$MEASUREMENT"] = 0 if units in ("in", "ft") else 1
-    _doc, _path = doc, path
+    _set_current(doc, path)
     _save()
-    return f"Created {path} ({units})"
+    hint = f"; call save_as_dwg('{Path(name).name}') to write the DWG" if _is_dwg(name) else ""
+    return f"Created {path} ({units}){hint}"
 
 
 @mcp.tool()
 def open_drawing(path: str) -> str:
-    """Open an existing DXF file and make it current. (For DWG files, use
-    File > Save As > DXF in AutoCAD first.)"""
-    global _doc, _path
+    """Open an existing DXF or DWG file and make it current. A DWG is converted (with
+    the ODA File Converter) into a new working DXF in the drawings folder; the DWG
+    itself is never modified. Use save_as_dwg to write a new DWG revision."""
+    if _is_dwg(path):
+        return _open_dwg(_resolve(path, suffix=".dwg"))
     p = _resolve(path)
     if not p.exists():
         raise ValueError(f"File not found: {p}")
-    _doc, _path = ezdxf.readfile(p), p
+    _set_current(ezdxf.readfile(p), p)
     return drawing_info()
+
+
+def _open_dwg(src: Path) -> str:
+    if not src.is_file():
+        raise ValueError(f"File not found: {src}")
+    try:
+        doc, version = dwg.read_dwg(src)
+    except dwg.DWGUnavailable as exc:
+        return str(exc)
+    DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
+    work = dwg.unique_path(DRAWINGS_DIR / f"{_safe_filename(src.stem)}.dxf")
+    _set_current(doc, work, source_dwg=src.resolve(), source_version=version)
+    _save()
+    return (f"Read DWG {src} ({version}). Editing the working copy {work}; the DWG is not "
+            f"changed. Use save_as_dwg to write a new DWG revision.\n{drawing_info()}")
 
 
 @mcp.tool()
 def list_drawings() -> list[str]:
-    """List DXF files in the drawings folder (~/AutoCAD-Claude)."""
+    """List DXF and DWG files in the drawings folder (~/AutoCAD-Claude)."""
     DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
     # suffix check instead of glob("*.dxf"): globbing is case-sensitive on macOS/Linux,
     # and files from Windows are often named *.DXF
     return sorted(str(p) for p in DRAWINGS_DIR.rglob("*")
-                  if p.suffix.lower() == ".dxf" and p.is_file())
+                  if p.suffix.lower() in (".dxf", ".dwg") and p.is_file())
 
 
 @mcp.tool()
@@ -245,8 +284,13 @@ def drawing_info() -> str:
     layers = [f"{l.dxf.name} (color {l.color})" for l in doc.layers]
     extents = (f"[{ext.extmin.x:.3f}, {ext.extmin.y:.3f}] to [{ext.extmax.x:.3f}, {ext.extmax.y:.3f}]"
                if ext.has_data else "empty")
-    return (f"File: {_path}\nUnits: {units}\nLayers: {', '.join(layers)}\n"
+    info = (f"File: {_path}\nUnits: {units}\nLayers: {', '.join(layers)}\n"
             f"Entities: {counts or 'none'}\nExtents: {extents}")
+    if _source_dwg is not None:
+        info += f"\nSource DWG: {_source_dwg} ({_source_dwg_version}, read-only)"
+    if _last_dwg is not None:
+        info += f"\nLast DWG saved: {_last_dwg[0]}"
+    return info
 
 
 @mcp.tool()
@@ -423,22 +467,62 @@ def preview(width_px: int = 1600, dark: bool = False) -> Image:
 
 @mcp.tool()
 def open_in_autocad() -> str:
-    """Save and open the current drawing in AutoCAD (macOS or Windows). If it is already
-    open in AutoCAD, close it there first (or use REOPEN) to see the latest changes."""
+    """Save and open the current drawing in AutoCAD (macOS or Windows). Opens the DWG
+    from the last save_as_dwg if nothing changed since, otherwise the working DXF. If it
+    is already open in AutoCAD, close it there first (or use REOPEN) to see the changes."""
     _require()
-    _save()
-    return launcher.open_in_autocad(_path, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
+    target = _last_dwg[0] if _last_dwg and _last_dwg[1] == _edits else _path
+    _save(edit=False)
+    return launcher.open_in_autocad(target, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
 
 
 @mcp.tool()
 def save_as(name: str) -> str:
-    """Save the current drawing under a new name/path and make that the current file."""
+    """Save the current drawing under a new name/path and make that the current file.
+    A .dwg name writes a new DWG instead (same as save_as_dwg)."""
     global _path
     _require()
+    if _is_dwg(name):
+        return save_as_dwg(name)
     _path = _resolve(name, for_write=True)
     _path.parent.mkdir(parents=True, exist_ok=True)
     _save()
     return f"Saved as {_path}"
+
+
+@mcp.tool()
+def save_as_dwg(name: str, version: str | None = None) -> str:
+    """Write the current drawing as a NEW DWG file (via the ODA File Converter). Never
+    overwrites: if the name exists, ' (2)', ' (3)'... is added, and the source DWG is
+    never written. name: file name or path (under ~/AutoCAD-Claude by default).
+    version: DWG format, e.g. R2018 (AutoCAD 2018+), R2013, R2010, R2007, R2004, R2000;
+    an AutoCAD year like 2024 also works. Default: the source DWG's version, else R2018.
+    The working DXF stays the current file."""
+    global _last_dwg
+    doc = _require()
+    if version is not None:
+        version = dwg.normalize_version(version)
+    elif _source_dwg_version in dwg.VERSIONS:
+        version = _source_dwg_version
+    else:
+        version = dwg.DEFAULT_VERSION
+    requested = _resolve(name, for_write=True, suffix=".dwg")
+    requested.parent.mkdir(parents=True, exist_ok=True)
+    target = dwg.unique_path(requested)
+    if _source_dwg is not None and target.resolve() == _source_dwg:
+        target = dwg.unique_path(target.with_name(f"{target.stem} (2){target.suffix}"))
+    _save(edit=False)
+    try:
+        dwg.export_dwg(doc, target, version)
+    except dwg.DWGUnavailable as exc:
+        return str(exc)
+    _last_dwg = (target, _edits)
+    msg = f"Saved new DWG {target} ({version})"
+    if target != requested:
+        msg += f"; {requested.name} already exists, so it was not overwritten"
+    if _source_dwg is not None:
+        msg += f". Source DWG {_source_dwg} was not changed"
+    return msg + f". Working DXF: {_path}"
 
 
 def main() -> None:
