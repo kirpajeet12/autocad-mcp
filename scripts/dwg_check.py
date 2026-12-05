@@ -3,10 +3,11 @@
     uv run --directory <autocad-mcp folder> python scripts/dwg_check.py "<drawing.dwg>"
 
 Opens the DWG through the connector (the same way Cursor does), saves it straight back as a new DWG,
-reopens that, and compares the two readings: layouts, entity types per layout, layers, xrefs,
-hatches, block attributes, text, units, and objects the converter can't read (proxy objects from
-AutoCAD MEP and other verticals). The original's SHA-256 is checked before and after. Everything
-stays in a temporary folder on this computer.
+reopens that, and compares the two readings: layouts (entity types, viewports), layers and their
+colours, xrefs, linked images and underlays (found or missing next to the original), text style
+fonts (found or missing on this computer), hatches, block attributes, text, units, and objects the
+converter can't read (proxy objects from AutoCAD MEP and other verticals). The original's SHA-256
+is checked before and after. Everything stays in a temporary folder on this computer.
 """
 
 from __future__ import annotations
@@ -30,20 +31,37 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def reading(dxf: Path) -> dict:
+def reading(dxf: Path, base_dir: Path) -> dict:
+    """What the connector sees in a working DXF; linked files are resolved against base_dir
+    (the original drawing's folder)."""
+    from autocad_mcp import report
+
+    def state(found: bool) -> str:
+        return "found" if found else "MISSING"
+
     doc = ezdxf.readfile(dxf)
     out: dict = {"layouts": sorted(doc.layouts.names())}
     for name in out["layouts"]:
         out[f"entities in {name}"] = dict(sorted(Counter(e.dxftype() for e in doc.layouts.get(name)).items()))
+    out["layout tabs (entities, viewports)"] = {t.name: (t.entities, t.viewports) for t in report.layouts(doc)}
     msp = doc.modelspace()
-    out["layers"] = sorted(layer.dxf.name for layer in doc.layers)
-    out["xrefs"] = sorted(b.name for b in doc.blocks if b.block.is_xref)
+    out["layers (colour, state)"] = sorted(report.layer_desc(layer) for layer in doc.layers)
+    links = report.links(doc, base_dir)
+    out["xrefs"] = {l.name: f"{l.path} ({state(l.found)})" for l in links if l.kind == "xref"}
+    out["linked images"] = sorted(f"{l.path} ({state(l.found)})" for l in links if l.kind == "image")
+    out["underlays"] = sorted(f"{l.path} ({state(l.found)})" for l in links if l.kind == "underlay")
+    out["text style fonts"] = {s.style: f"{s.font or 'no font'} ({state(s.found)})"
+                               + (f", big font {s.bigfont} ({state(s.bigfont_found)})" if s.bigfont else "")
+                               for s in report.text_styles(doc, base_dir)}
     out["blocks"] = len([b for b in doc.blocks if not b.name.startswith("*")])
     out["hatch patterns"] = dict(Counter(h.dxf.pattern_name for h in msp.query("HATCH")))
     out["block attributes"] = sum(len(i.attribs) for i in msp.query("INSERT"))
     out["text and mtext"] = len(msp.query("TEXT MTEXT"))
     out["units ($INSUNITS)"] = doc.header.get("$INSUNITS")
-    out["proxy or unsupported objects"] = len([e for e in doc.entitydb.values() if e.dxftype().startswith(("ACAD_PROXY", "AEC", "MAP"))])
+    unsupported = report.unsupported(doc)
+    unsupported.update(e.dxftype() for e in doc.entitydb.values()
+                       if e.dxftype().startswith(("AEC", "MAP")) and e.dxftype() not in unsupported)
+    out["proxy or unsupported objects"] = dict(sorted(unsupported.items()))
     return out
 
 
@@ -93,7 +111,7 @@ def main() -> None:
                                   ("drawing_info", {})], work)
         from_original = working_file(first[1])
         from_roundtrip = working_file(second[1])
-        a, b = reading(from_original), reading(from_roundtrip)
+        a, b = reading(from_original, original.parent), reading(from_roundtrip, original.parent)
 
         print(f"Drawing: {original.name}")
         print(first[1])
@@ -105,11 +123,20 @@ def main() -> None:
                 print(f"  CHANGED {key}\n    before: {a[key]}\n    after:  {b[key]}")
         if not changed:
             print("  nothing")
-        if a["proxy or unsupported objects"]:
-            print(f"\nWarning: {a['proxy or unsupported objects']} proxy or vertical-product objects (e.g. AutoCAD MEP). "
+        proxies = sum(a["proxy or unsupported objects"].values())
+        if proxies:
+            print(f"\nWarning: {proxies} proxy or vertical-product objects (e.g. AutoCAD MEP). "
                   "They may show as plain geometry or be lost; check them in AutoCAD.")
         if a["xrefs"]:
-            print(f"\nXrefs referenced (not loaded by the connector): {', '.join(a['xrefs'])}")
+            print("\nXrefs referenced (not loaded by the connector): "
+                  + "; ".join(f"{k}: {v}" for k, v in a["xrefs"].items()))
+        missing = [v for v in [*a["linked images"], *a["underlays"]] if v.endswith("(MISSING)")]
+        if missing:
+            print("\nLinked files not found next to the original: " + "; ".join(missing))
+        fonts = [f"{k}: {v}" for k, v in a["text style fonts"].items() if "MISSING" in v]
+        if fonts:
+            print("\nFonts not on this computer (previews substitute them; AutoCAD may too): "
+                  + "; ".join(fonts))
     unchanged = sha256(original) == before_hash
     print(f"\nOriginal file unchanged: {'yes' if unchanged else 'NO'} (SHA-256 {before_hash[:16]}...)")
     if not unchanged:

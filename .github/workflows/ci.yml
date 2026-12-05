@@ -115,4 +115,6 @@ jobs:
           uv run --directory "$GITHUB_WORKSPACE" python scripts/dwg_check.py "$RUNNER_TEMP/Sample E-101.dwg" | tee dwg_check.txt
           grep -q "Original file unchanged: yes" dwg_check.txt
           grep -q "^  nothing" dwg_check.txt || { echo "::error::the round trip changed the sample drawing"; exit 1; }
+          grep -q "Sheet 2 (2 entities, 1 viewport)" dwg_check.txt
+          grep -q "Linked images (1 found, 0 missing)" dwg_check.txt
         timeout-minutes: 5

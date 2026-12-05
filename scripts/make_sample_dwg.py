@@ -1,5 +1,6 @@
-"""Write a small sample DWG (layers, hatch, block with attribute, text, a second layout) for
-trying scripts/dwg_check.py. Needs the ODA File Converter.
+"""Write a small sample DWG (layers, hatch, block with attribute, text, a second layout with a
+viewport, and a raster image linked as images/logo.png next to the DWG) for trying
+scripts/dwg_check.py. Needs the ODA File Converter.
 
     uv run python scripts/make_sample_dwg.py "<new file.dwg>"
 """
@@ -35,7 +36,19 @@ def main() -> None:
     tag.add_circle((0, 0), 50)
     tag.add_attdef("NO", (0, 0), dxfattribs={"height": 30})
     msp.add_blockref("TAG", (2000, 2000)).add_auto_attribs({"NO": "AHU-1"})
-    doc.layouts.new("Sheet 2").add_line((0, 0), (100, 100))
+    # a raster image linked relative to the drawing, as offices usually keep them
+    from PIL import Image
+    (out.parent / "images").mkdir(parents=True, exist_ok=True)
+    logo = out.parent / "images" / "logo.png"
+    if not logo.exists():
+        Image.new("RGB", (64, 32), (0, 90, 160)).save(logo)
+    msp.add_image(doc.add_image_def("images/logo.png", size_in_pixel=(64, 32)),
+                  insert=(3000, 100), size_in_units=(800, 400))
+    sheet = doc.layouts.new("Sheet 2")
+    sheet.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm")
+    sheet.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(2000, 1500),
+                       view_height=3200)
+    sheet.add_line((0, 0), (100, 100))
     try:
         dwg.export_dwg(doc, out, "R2013")
     except (dwg.DWGUnavailable, FileExistsError) as exc:
