@@ -229,6 +229,13 @@ def test_win_not_found_and_no_association_returns_message():
     assert "AutoCAD was not found" in msg and "AUTOCAD_APP" in msg and str(DXF) in msg
 
 
+def test_win_not_found_with_open_with_dialog_handler_does_not_pop_dialog():
+    f = Fake("win32", handler=r"C:\Windows\system32\OpenWith.exe")
+    msg = f.open()
+    assert f.started == []
+    assert "no app is set to open .dxf files" in msg and str(DXF) in msg
+
+
 def test_win_not_found_without_startfile_returns_message():
     f = Fake("win32", has_startfile=False)
     msg = f.open()

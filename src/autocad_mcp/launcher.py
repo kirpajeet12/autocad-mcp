@@ -157,11 +157,17 @@ def _open_windows(path: Path, app: str, wait: float, s: System) -> str:
     target = str(path)
     acad = find_autocad_windows(app, s)
     handler = s.dxf_handler()
-    handler_is_acad = bool(handler) and ntpath.basename(handler).lower() in _AUTOCAD_HANDLERS
+    handler_name = ntpath.basename(handler).lower() if handler else ""
+    handler_is_acad = handler_name in _AUTOCAD_HANDLERS
+    # With no app registered for .dxf, Windows reports OpenWith.exe (the "choose an app" dialog).
+    no_association = handler_name == "openwith.exe"
 
     if acad is None:
         hint = (r"Set AUTOCAD_APP to the full path of acad.exe (e.g. "
                 r"C:\Program Files\Autodesk\AutoCAD 2026\acad.exe).")
+        if no_association:
+            return (f"AutoCAD was not found and no app is set to open .dxf files. {hint} "
+                    f"The drawing is saved at {path}.")
         if s.startfile is not None:
             try:
                 s.startfile(target)
