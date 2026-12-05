@@ -39,6 +39,12 @@ jobs:
         run: uv run python scripts/smoke_plugin.py
         timeout-minutes: 15
 
+      - name: Cursor plugin first install (empty uv cache, all packages downloaded)
+        run: uv run python scripts/smoke_plugin.py
+        env:
+          UV_CACHE_DIR: ${{ runner.temp }}/cold-uv-cache
+        timeout-minutes: 15
+
   # Real DWG round-trips with the free ODA File Converter, downloaded from opendesign.com
   # (anonymous download, no account). Review ODA's terms before relying on this; set the
   # repository variable SKIP_ODA_CI=true to turn the job off.

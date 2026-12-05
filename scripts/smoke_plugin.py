@@ -62,8 +62,11 @@ async def main() -> None:
         missing = EXPECTED_TOOLS - tools
         if missing:
             raise SystemExit(f"missing tools: {sorted(missing)}")
-        if not (root / ".venv").is_dir():
+        venv = root / ".venv"
+        if not venv.is_dir():
             raise SystemExit("uv did not create the environment inside the plugin folder")
+        size = sum(f.stat().st_size for f in venv.rglob("*") if f.is_file() and not f.is_symlink())
+        print(f"plugin environment: {size / 1e6:.0f} MB")
     print("plugin smoke test passed")
 
 
