@@ -9,6 +9,7 @@ dependencies = [
     "ezdxf>=1.4.5",
     "matplotlib>=3.11.2",
     "mcp>=2.3.0",
+    "vercel>=0.13.4",
 ]
 
 [project.scripts]
@@ -22,3 +23,7 @@ build-backend = "uv_build"
 [tool.uv]
 # macOS for the local plugin, Linux for the hosted server. Skipping Windows keeps uv.lock small.
 environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+
+[tool.vercel]
+# Hosted connector on Vercel: the ASGI app in src/autocad_mcp/hosted.py
+entrypoint = "autocad_mcp.hosted:app"

@@ -30,19 +30,21 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from . import UNITS, _add_one, _ann, _color, _describe, _xy
 
 DATA_DIR = Path(os.environ.get("DXF_DATA_DIR") or "/tmp/dxf-drafter")
 TTL_SECONDS = float(os.environ.get("DXF_TTL_HOURS") or 72) * 3600
-PUBLIC_URL = (os.environ.get("PUBLIC_URL") or "").rstrip("/")
+PUBLIC_URL = (os.environ.get("PUBLIC_URL")
+              or (f"https://{os.environ['VERCEL_PROJECT_PRODUCTION_URL']}"
+                  if os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") else "")).rstrip("/")
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_ENTITIES_PER_CALL = 2000
 MAX_DRAWING_BYTES = 20 * 1024 * 1024
 MAX_DRAWINGS = int(os.environ.get("DXF_MAX_DRAWINGS") or 5000)
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
-_lock = threading.Lock()
+_lock = threading.Lock()  # serialises read-modify-write within one process
 
 mcp = MCPServer(
     "dxf-drafter",
@@ -58,46 +60,110 @@ mcp = MCPServer(
 
 
 # ---------- storage ----------
+# Drawings are stored as DXF bytes, on local disk or, when BLOB_READ_WRITE_TOKEN is set
+# (Vercel), in a private Vercel Blob store so every serverless instance sees them.
 
-def _file(drawing_id: str) -> Path:
+class _DiskStore:
+    def _p(self, drawing_id: str) -> Path:
+        return DATA_DIR / f"{drawing_id}.dxf"
+
+    def read(self, drawing_id: str) -> bytes | None:
+        p = self._p(drawing_id)
+        return p.read_bytes() if p.exists() else None
+
+    def write(self, drawing_id: str, data: bytes) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = self._p(drawing_id).with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(self._p(drawing_id))
+
+    def cleanup_and_count(self) -> int:
+        if not DATA_DIR.exists():
+            return 0
+        cutoff, n = time.time() - TTL_SECONDS, 0
+        for p in DATA_DIR.glob("*.dxf"):
+            if p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+            else:
+                n += 1
+        return n
+
+
+class _BlobStore:
+    PREFIX = "drawings/"
+
+    def read(self, drawing_id: str) -> bytes | None:
+        from vercel.blob import BlobNotFoundError
+        from vercel.blob.sync import get_blob
+        try:
+            res = get_blob(f"{self.PREFIX}{drawing_id}.dxf", access="private")
+        except BlobNotFoundError:
+            return None
+        body = res.body
+        return body if isinstance(body, (bytes, bytearray)) else body.read()
+
+    def write(self, drawing_id: str, data: bytes) -> None:
+        from vercel.blob.sync import put_blob
+        put_blob(f"{self.PREFIX}{drawing_id}.dxf", data, access="private",
+                 content_type="application/dxf", allow_overwrite=True)
+
+    def cleanup_and_count(self) -> int:
+        from datetime import datetime, timezone
+        from vercel.blob.sync import delete_blob, query_blobs
+        cutoff = time.time() - TTL_SECONDS
+        old, n = [], 0
+        for b in query_blobs(prefix=self.PREFIX):
+            ts = b.uploaded_at
+            if isinstance(ts, str):
+                ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if ts.replace(tzinfo=ts.tzinfo or timezone.utc).timestamp() < cutoff:
+                old.append(b.url)
+            else:
+                n += 1
+        if old:
+            delete_blob(old)
+        return n
+
+
+_store_impl = _BlobStore() if os.environ.get("BLOB_READ_WRITE_TOKEN") else _DiskStore()
+
+
+def _check_id(drawing_id: str) -> None:
     if not _ID_RE.match(drawing_id or ""):
         raise ToolError("drawing_id should be the 32-character id that new_drawing returned.")
-    return DATA_DIR / f"{drawing_id}.dxf"
+
+
+def _read_doc(data: bytes) -> Drawing:
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".dxf") as f:
+        f.write(data)
+        f.flush()
+        return ezdxf.readfile(f.name)
 
 
 def _load(drawing_id: str) -> Drawing:
-    path = _file(drawing_id)
-    if not path.exists():
+    _check_id(drawing_id)
+    data = _store_impl.read(drawing_id)
+    if data is None:
         raise ToolError(f"No drawing with id {drawing_id}. It may have expired; "
                         "start again with new_drawing or import_dxf.")
-    return ezdxf.readfile(path)
+    return _read_doc(data)
 
 
 def _store(drawing_id: str, doc: Drawing) -> None:
     from ezdxf import zoom
     if len(doc.modelspace()):
         zoom.extents(doc.modelspace(), factor=1.1)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = _file(drawing_id).with_suffix(".tmp")
-    doc.saveas(tmp)
-    if tmp.stat().st_size > MAX_DRAWING_BYTES:
-        tmp.unlink(missing_ok=True)
+    buf = io.StringIO()
+    doc.write(buf)
+    data = buf.getvalue().encode(doc.output_encoding, errors="replace")
+    if len(data) > MAX_DRAWING_BYTES:
         raise ToolError("The drawing would be larger than 20 MB, so the change was not saved.")
-    tmp.replace(_file(drawing_id))
-
-
-def _cleanup() -> None:
-    if not DATA_DIR.exists():
-        return
-    cutoff = time.time() - TTL_SECONDS
-    for p in DATA_DIR.glob("*.dxf"):
-        if p.stat().st_mtime < cutoff:
-            p.unlink(missing_ok=True)
+    _store_impl.write(drawing_id, data)
 
 
 def _new_id() -> str:
-    _cleanup()
-    if DATA_DIR.exists() and sum(1 for _ in DATA_DIR.glob("*.dxf")) >= MAX_DRAWINGS:
+    if _store_impl.cleanup_and_count() >= MAX_DRAWINGS:
         raise ToolError("The server is holding too many drawings right now. Try again later.")
     return uuid.uuid4().hex
 
@@ -375,11 +441,12 @@ async def download(request: Request) -> Response:
     drawing_id = request.path_params["drawing_id"]
     if not _ID_RE.match(drawing_id):
         return PlainTextResponse("Not found", status_code=404)
-    path = DATA_DIR / f"{drawing_id}.dxf"
-    if not path.exists():
+    data = _store_impl.read(drawing_id)
+    if data is None:
         return PlainTextResponse("This drawing has expired.", status_code=404)
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", request.path_params["file_name"]) or "drawing.dxf"
-    return FileResponse(path, media_type="application/dxf", filename=name)
+    return Response(data, media_type="application/dxf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -387,16 +454,20 @@ async def health(request: Request) -> Response:
     return JSONResponse({"ok": True})
 
 
+_HTTP_OPTIONS = dict(
+    streamable_http_path="/mcp",
+    stateless_http=True,
+    json_response=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+)
+
+# ASGI app, used by Vercel ([tool.vercel] entrypoint) and any ASGI server.
+app = mcp.streamable_http_app(host="0.0.0.0", **_HTTP_OPTIONS)
+
+
 def main() -> None:
-    mcp.run(
-        "streamable-http",
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT") or 8000),
-        streamable_http_path="/mcp",
-        stateless_http=True,
-        json_response=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-    )
+    mcp.run("streamable-http", host="0.0.0.0", port=int(os.environ.get("PORT") or 8000),
+            **_HTTP_OPTIONS)
 
 
 if __name__ == "__main__":
