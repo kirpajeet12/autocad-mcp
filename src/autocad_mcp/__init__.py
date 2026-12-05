@@ -16,6 +16,7 @@ from typing import Any
 import ezdxf
 from ezdxf import bbox, colors
 from ezdxf.document import Drawing
+from ezdxf.lldxf.const import acad_release
 from mcp.server.mcpserver import Image, MCPServer
 
 from autocad_mcp import dwg, launcher
@@ -35,16 +36,17 @@ mcp = MCPServer(
         "Draw in AutoCAD on macOS or Windows. Workflow: new_drawing or open_drawing -> add_layer -> "
         "add_entities (batch many shapes in one call) -> preview (look at the PNG to check "
         "your work) -> open_in_autocad. Every edit auto-saves the DXF. Coordinates are in the "
-        "drawing's units. Entities are identified by their handle (hex string). DWG: "
-        "open_drawing reads a .dwg into a working DXF copy (the DWG is never changed); "
-        "save_as_dwg writes a new DWG revision."
+        "drawing's units. Entities are identified by their handle (hex string). "
+        "open_drawing reads a DXF or DWG into a working DXF copy in the drawings folder (the "
+        "original is never changed); save_as and save_as_dwg write new files and never "
+        "overwrite."
     ),
 )
 
 _doc: Drawing | None = None
 _path: Path | None = None
-_source_dwg: Path | None = None  # DWG the current drawing was read from (never written)
-_source_dwg_version: str | None = None
+_source: Path | None = None  # DXF/DWG the current drawing was read from (never written)
+_source_version: str | None = None
 _edits = 0  # incremented on every saved edit
 _last_dwg: tuple[Path, int] | None = None  # last save_as_dwg target and _edits at that time
 
@@ -57,11 +59,27 @@ def _require() -> Drawing:
     return _doc
 
 
+# Custom drawing property on every DXF the server writes; only such files inside the
+# drawings folder are edited in place, everything else is opened as a read-only source.
+_MARKER, _MARKER_VALUE = "autocad-mcp", "working copy"
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(a.resolve()) == os.path.normcase(b.resolve())
+
+
 def _save(edit: bool = True) -> None:
     global _edits
     if edit:
         _edits += 1
     if _doc is not None and _path is not None:
+        if _source is not None and _same_file(_path, _source):
+            raise ValueError(f"Refusing to write the source file {_source}.")
+        if not _doc.header.custom_vars.has_tag(_MARKER):
+            _doc.header.custom_vars.append(_MARKER, _MARKER_VALUE)
         from ezdxf import zoom
         if len(_doc.modelspace()):
             zoom.extents(_doc.modelspace(), factor=1.1)  # AutoCAD opens framed on the drawing
@@ -104,11 +122,33 @@ def _is_dwg(name: str) -> bool:
     return Path(name).suffix.lower() == ".dwg"
 
 
-def _set_current(doc: Drawing, path: Path, source_dwg: Path | None = None,
+def _set_current(doc: Drawing, path: Path, source: Path | None = None,
                  source_version: str | None = None) -> None:
-    global _doc, _path, _source_dwg, _source_dwg_version, _last_dwg
+    global _doc, _path, _source, _source_version, _last_dwg
     _doc, _path = doc, path
-    _source_dwg, _source_dwg_version, _last_dwg = source_dwg, source_version, None
+    _source, _source_version, _last_dwg = source, source_version, None
+
+
+def _new_file(requested: Path) -> Path:
+    """`requested`, or 'name (2).ext'... if it exists; never the source file."""
+    requested.parent.mkdir(parents=True, exist_ok=True)
+    target = dwg.unique_path(requested)
+    if _source is not None and _same_file(target, _source):
+        target = dwg.unique_path(target.with_name(f"{target.stem} (2){target.suffix}"))
+    return target
+
+
+def _not_overwritten(target: Path, requested: Path) -> str:
+    return f"; {requested.name} already exists, so it was not overwritten" if target != requested else ""
+
+
+def _working_copy(src: Path) -> Path:
+    return _new_file(DRAWINGS_DIR / f"{_safe_filename(src.stem)}.dxf")
+
+
+def _is_working_file(path: Path, doc: Drawing) -> bool:
+    return (path.resolve().is_relative_to(DRAWINGS_DIR.resolve())
+            and doc.header.custom_vars.get(_MARKER) == _MARKER_VALUE)
 
 
 def _attribs(spec: dict) -> dict:
@@ -221,29 +261,40 @@ def new_drawing(name: str, units: str = "mm") -> str:
     name: file name or path (saved under ~/AutoCAD-Claude by default). A .dwg name
     creates the working .dxf; call save_as_dwg to write the DWG.
     units: mm, cm, m, in, ft, or unitless."""
-    path = _resolve(name, for_write=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    requested = _resolve(name, for_write=True)
+    _set_current(None, None)
+    path = _new_file(requested)
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = UNITS.get(units, 4)
     doc.header["$MEASUREMENT"] = 0 if units in ("in", "ft") else 1
     _set_current(doc, path)
     _save()
     hint = f"; call save_as_dwg('{Path(name).name}') to write the DWG" if _is_dwg(name) else ""
-    return f"Created {path} ({units}){hint}"
+    return f"Created {path} ({units}){_not_overwritten(path, requested)}{hint}"
 
 
 @mcp.tool()
 def open_drawing(path: str) -> str:
-    """Open an existing DXF or DWG file and make it current. A DWG is converted (with
-    the ODA File Converter) into a new working DXF in the drawings folder; the DWG
-    itself is never modified. Use save_as_dwg to write a new DWG revision."""
+    """Open an existing DXF or DWG file and make it current. The file is read into a new
+    working DXF in the drawings folder and is never modified (DWGs are converted with the
+    ODA File Converter). Only the server's own working files in the drawings folder are
+    edited in place. Use save_as or save_as_dwg to write new revisions."""
     if _is_dwg(path):
         return _open_dwg(_resolve(path, suffix=".dwg"))
     p = _resolve(path)
-    if not p.exists():
+    if not p.is_file():
         raise ValueError(f"File not found: {p}")
-    _set_current(ezdxf.readfile(p), p)
-    return drawing_info()
+    doc = ezdxf.readfile(p)
+    if _is_working_file(p, doc):
+        _set_current(doc, p)
+        return drawing_info()
+    _set_current(None, None)
+    work = _working_copy(p)
+    _set_current(doc, work, source=p.resolve(),
+                 source_version=acad_release.get(doc.dxfversion, doc.dxfversion))
+    _save()
+    return (f"Read DXF {p} (read-only). Editing the working copy {work}; {p.name} is not "
+            f"changed. Use save_as or save_as_dwg to write new revisions.\n{drawing_info()}")
 
 
 def _open_dwg(src: Path) -> str:
@@ -253,9 +304,9 @@ def _open_dwg(src: Path) -> str:
         doc, version = dwg.read_dwg(src)
     except dwg.DWGUnavailable as exc:
         return str(exc)
-    DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
-    work = dwg.unique_path(DRAWINGS_DIR / f"{_safe_filename(src.stem)}.dxf")
-    _set_current(doc, work, source_dwg=src.resolve(), source_version=version)
+    _set_current(None, None)
+    work = _working_copy(src)
+    _set_current(doc, work, source=src.resolve(), source_version=version)
     _save()
     return (f"Read DWG {src} ({version}). Editing the working copy {work}; the DWG is not "
             f"changed. Use save_as_dwg to write a new DWG revision.\n{drawing_info()}")
@@ -286,8 +337,9 @@ def drawing_info() -> str:
                if ext.has_data else "empty")
     info = (f"File: {_path}\nUnits: {units}\nLayers: {', '.join(layers)}\n"
             f"Entities: {counts or 'none'}\nExtents: {extents}")
-    if _source_dwg is not None:
-        info += f"\nSource DWG: {_source_dwg} ({_source_dwg_version}, read-only)"
+    if _source is not None:
+        info += (f"\nSource {_source.suffix.lstrip('.').upper()}: {_source} "
+                 f"({_source_version}, read-only)")
     if _last_dwg is not None:
         info += f"\nLast DWG saved: {_last_dwg[0]}"
     return info
@@ -478,16 +530,17 @@ def open_in_autocad() -> str:
 
 @mcp.tool()
 def save_as(name: str) -> str:
-    """Save the current drawing under a new name/path and make that the current file.
-    A .dwg name writes a new DWG instead (same as save_as_dwg)."""
+    """Save the current drawing as a NEW DXF and make that the current file. Never
+    overwrites: if the name exists, ' (2)', ' (3)'... is added. A .dwg name writes a new
+    DWG instead (same as save_as_dwg)."""
     global _path
     _require()
     if _is_dwg(name):
         return save_as_dwg(name)
-    _path = _resolve(name, for_write=True)
-    _path.parent.mkdir(parents=True, exist_ok=True)
+    requested = _resolve(name, for_write=True)
+    _path = _new_file(requested)
     _save()
-    return f"Saved as {_path}"
+    return f"Saved as {_path}{_not_overwritten(_path, requested)}"
 
 
 @mcp.tool()
@@ -502,26 +555,25 @@ def save_as_dwg(name: str, version: str | None = None) -> str:
     doc = _require()
     if version is not None:
         version = dwg.normalize_version(version)
-    elif _source_dwg_version in dwg.VERSIONS:
-        version = _source_dwg_version
+    elif _source_version in dwg.VERSIONS:
+        version = _source_version
     else:
         version = dwg.DEFAULT_VERSION
     requested = _resolve(name, for_write=True, suffix=".dwg")
-    requested.parent.mkdir(parents=True, exist_ok=True)
-    target = dwg.unique_path(requested)
-    if _source_dwg is not None and target.resolve() == _source_dwg:
-        target = dwg.unique_path(target.with_name(f"{target.stem} (2){target.suffix}"))
+    target = _new_file(requested)
     _save(edit=False)
+    if doc.header.custom_vars.has_tag(_MARKER):  # keep the working-copy marker out of DWGs
+        doc.header.custom_vars.remove(_MARKER, all=True)
     try:
         dwg.export_dwg(doc, target, version)
     except dwg.DWGUnavailable as exc:
         return str(exc)
+    finally:
+        doc.header.custom_vars.append(_MARKER, _MARKER_VALUE)
     _last_dwg = (target, _edits)
-    msg = f"Saved new DWG {target} ({version})"
-    if target != requested:
-        msg += f"; {requested.name} already exists, so it was not overwritten"
-    if _source_dwg is not None:
-        msg += f". Source DWG {_source_dwg} was not changed"
+    msg = f"Saved new DWG {target} ({version}){_not_overwritten(target, requested)}"
+    if _source is not None:
+        msg += f". Source {_source} was not changed"
     return msg + f". Working DXF: {_path}"
 
 

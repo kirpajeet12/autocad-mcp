@@ -10,11 +10,13 @@ the working DXF after every edit.
 
 ## 1. Open a working copy, never the original
 
-- For a DWG, call `open_drawing("<path>.dwg")`. The server converts it into a working DXF in the
-  drawings folder and never modifies the DWG. If it reports that the ODA File Converter is
-  missing, tell the user and suggest File > Save As > DXF in AutoCAD.
-- For a DXF that must stay unchanged, open it and immediately call `save_as("<name> rev B")`
-  so later edits go to the copy.
+- Call `open_drawing("<path>")` for a DXF or DWG. The server reads it into a working DXF in the
+  drawings folder and never modifies the original; `drawing_info()` lists it as the read-only
+  source. Tell the user the working copy's path from the reply.
+- For a DWG, if it reports that the ODA File Converter is missing, tell the user and suggest
+  File > Save As > DXF in AutoCAD.
+- Only DXFs the server itself wrote in the drawings folder are reopened in place (no "Source"
+  line in `drawing_info()`), so you can continue earlier work.
 - Use `list_drawings()` when the user does not give a path.
 
 ## 2. Understand the drawing before editing

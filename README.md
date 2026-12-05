@@ -10,12 +10,29 @@ It runs locally on your computer. No cloud service and no API keys are needed.
 
 ## How it works
 
-1. The assistant creates or opens a `.dxf` file (saved in `~/AutoCAD-Claude` by default, which is
-   `C:\Users\YOUR_NAME\AutoCAD-Claude` on Windows).
+1. The assistant creates a `.dxf` file, or opens an existing DXF or DWG as a working copy, in the
+   drawings folder (`~/AutoCAD-Claude` by default, which is `C:\Users\YOUR_NAME\AutoCAD-Claude`
+   on Windows).
 2. It adds layers and shapes (lines, circles, text, dimensions, hatches, blocks...).
-3. Every edit saves the DXF automatically.
+3. Every edit saves the working DXF automatically.
 4. It calls `preview` to get a PNG of the drawing and look at it.
 5. It calls `open_in_autocad` to open the file in AutoCAD.
+
+### Your original files are never changed
+
+- **Opening a drawing makes a working copy.** `open_drawing` on a DXF or DWG reads the file and
+  edits a new working DXF in the drawings folder, e.g. `P:/Projects/1234/E-101.dxf` becomes
+  `~/AutoCAD-Claude/E-101.dxf` (or `E-101 (2).dxf` if that name is taken). The original is never
+  written, not even by `preview` (the PNG goes next to the working copy). `drawing_info` shows it
+  as `Source DXF: ... (read-only)` or `Source DWG: ...`.
+- **The server's own files are edited in place.** A DXF the server wrote (with `new_drawing`,
+  `save_as` or as a working copy) is marked with a custom drawing property `autocad-mcp`
+  (visible in AutoCAD under DWGPROPS > Custom). Reopening such a file *inside the drawings folder*
+  continues editing it. Any other DXF, including one you copied into the drawings folder yourself
+  or a marked file elsewhere, is treated as an original and gets a working copy. DWG exports
+  don't carry the property.
+- **Nothing is overwritten.** `new_drawing`, `save_as` and `save_as_dwg` always write a new file;
+  if the name exists they add ` (2)`, ` (3)`... and say so.
 
 ## Requirements
 
@@ -287,8 +304,8 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 
 | Tool | What it does |
 | --- | --- |
-| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless |
-| `open_drawing(path)` | Open an existing DXF, or a DWG (read into a working DXF copy), and make it current |
+| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless. Never overwrites |
+| `open_drawing(path)` | Open a DXF or DWG as a working DXF copy (the original is never changed; see [above](#your-original-files-are-never-changed)) |
 | `list_drawings()` | List DXF and DWG files in the drawings folder |
 | `drawing_info()` | Path, units, layers, entity counts and extents of the current drawing |
 | `add_layer(name, color, linetype, lineweight)` | Create or update a layer |
@@ -301,7 +318,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
 | `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
-| `save_as(name)` | Save under a new name and make that the current file (a `.dwg` name works like `save_as_dwg`) |
+| `save_as(name)` | Save as a new DXF and make that the current file; never overwrites (a `.dwg` name works like `save_as_dwg`) |
 | `save_as_dwg(name, version=None)` | Write the drawing as a new DWG file; never overwrites (see below) |
 
 ### Shapes for `add_entities`
@@ -390,7 +407,8 @@ can still work with DWGs by saving them as DXF in AutoCAD (File > Save As > DXF)
 
 1. **Open the DWG:** `open_drawing("P:/Projects/1234/Plant room.dwg")`. The DWG is copied and
    converted; the assistant edits a working copy `Plant room.dxf` in the drawings folder. The
-   original DWG is never modified. `drawing_info` shows the source DWG and its version.
+   original DWG is never modified. `drawing_info` shows the source DWG and its version. A DXF
+   works the same way (`open_drawing("P:/Projects/1234/E-101.dxf")`), without the converter.
 2. **Preview** it to check the drawing came in correctly.
 3. **Edit** the copy (`add_entities`, `transform_entities`...). Each edit saves the working DXF.
 4. **Save a new DWG revision:** `save_as_dwg("Plant room rev B")`. It is written to the drawings

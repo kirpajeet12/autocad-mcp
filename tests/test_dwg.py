@@ -271,7 +271,7 @@ def test_open_dwg_records_source_and_keeps_existing_dxf(drawings, mock_oda, tmp_
     (drawings / "Plan.dxf").write_text("someone else's work")
     msg = server.open_drawing(str(src))
     assert "R2013" in msg and "not changed" in msg
-    assert server._source_dwg == src.resolve() and server._source_dwg_version == "R2013"
+    assert server._source == src.resolve() and server._source_version == "R2013"
     assert server._path == drawings / "Plan (2).dxf" and server._path.exists()
     assert (drawings / "Plan.dxf").read_text() == "someone else's work"
     assert src.read_bytes() == b"AC1027 original"
@@ -399,3 +399,25 @@ def test_real_round_trip(drawings, real_option):
     server.save_as_dwg("roundtrip")
     assert out.read_bytes() == before  # the source DWG was not touched
     assert (drawings / "roundtrip (2).dwg").exists()
+
+
+@real_oda
+def test_real_dxf_source_untouched_and_dwg_unmarked(drawings, real_option, tmp_path):
+    if _ODA_SKIP:
+        pytest.fail(_ODA_SKIP)
+    src = tmp_path / "project" / "E-101-base.dxf"
+    src.parent.mkdir()
+    doc = ezdxf.new("R2013")
+    doc.modelspace().add_line((0, 0), (10, 5))
+    doc.saveas(src)
+    before = src.read_bytes()
+
+    server.open_drawing(str(src))
+    server.add_entities([{"type": "circle", "center": [0, 0], "radius": 3}])
+    assert "R2013" in server.save_as_dwg("E-101.dwg")
+    assert src.read_bytes() == before
+    assert sorted(p.name for p in src.parent.iterdir()) == ["E-101-base.dxf"]
+
+    back, version = dwg.read_dwg(drawings / "E-101.dwg")
+    assert version == "R2013" and len(back.modelspace()) == 2
+    assert not back.header.custom_vars.has_tag(server._MARKER)

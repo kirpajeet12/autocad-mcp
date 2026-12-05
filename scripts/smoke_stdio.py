@@ -3,6 +3,7 @@ list its tools and run a short drawing session. Run with: uv run python scripts/
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sys
@@ -10,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import anyio
+import ezdxf
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 ODA_URL = "https://www.opendesign.com/guestfiles/oda_file_converter"
@@ -32,7 +34,14 @@ async def main() -> None:
     exe = shutil.which("autocad-mcp")
     if exe is None:
         raise SystemExit("autocad-mcp entry point not found on PATH; run `uv sync` first")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as root:
+        tmp = str(Path(root) / "drawings")
+        source = Path(root) / "project" / "E-101-base.dxf"
+        source.parent.mkdir()
+        base = ezdxf.new("R2018")
+        base.modelspace().add_line((0, 0), (500, 0))
+        base.saveas(source)
+        source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
         env = {**os.environ, "AUTOCAD_MCP_DIR": tmp, "AUTOCAD_STARTUP_WAIT": "0"}
         params = StdioServerParameters(command=exe, args=[], env=env)
         with anyio.fail_after(120):
@@ -75,6 +84,20 @@ async def main() -> None:
                     print(f"open_in_autocad ({sys.platform}): {opened}")
                     if str(dxf) not in opened:
                         raise SystemExit("open_in_autocad did not report the saved DXF path")
+
+                    # An opened DXF outside the drawings folder is a read-only source.
+                    opened = _text(await session.call_tool("open_drawing", {"path": str(source)}))
+                    print("open_drawing(dxf):", opened.splitlines()[0])
+                    if f"Source DXF: {source.resolve()}" not in opened:
+                        raise SystemExit("drawing_info does not show the source DXF")
+                    await session.call_tool("add_entities", {"entities": [
+                        {"type": "circle", "center": [0, 0], "radius": 10}]})
+                    await session.call_tool("preview", {"width_px": 200})
+                    _text(await session.call_tool("save_as", {"name": "E-101 rev A"}))
+                    _text(await session.call_tool("save_as_dwg", {"name": "E-101.dwg"}))
+                    if (hashlib.sha256(source.read_bytes()).hexdigest() != source_hash
+                            or sorted(p.name for p in source.parent.iterdir()) != [source.name]):
+                        raise SystemExit("the source DXF or its folder was modified")
     print("smoke test passed")
 
 
