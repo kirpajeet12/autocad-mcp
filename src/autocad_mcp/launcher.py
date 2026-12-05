@@ -1,4 +1,4 @@
-"""Open a saved DXF in AutoCAD on macOS or Windows.
+"""Open a saved DXF in AutoCAD on macOS or Windows, or in Linea.
 
 All OS access goes through a `System` object so every platform branch can be
 exercised with fakes on any OS. Commands are always argument lists (no shell).
@@ -6,7 +6,9 @@ exercised with fakes on any OS. Commands are always argument lists (no shell).
 
 from __future__ import annotations
 
+import base64
 import glob as _glob
+import json
 import ntpath
 import os
 import re
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +64,8 @@ class System:
     is_file: Callable[[str], bool] = os.path.isfile
     glob: Callable[[str], list[str]] = _glob.glob
     file_handler: Callable[[str], str | None] = _windows_file_handler
+    urlopen: Callable[..., object] = urllib.request.urlopen
+    read_bytes: Callable[[str], bytes] = lambda p: Path(p).read_bytes()
 
 
 def open_in_autocad(path: Path, app: str, startup_wait: float = 20,
@@ -204,3 +209,81 @@ def _open_windows(path: Path, app: str, wait: float, s: System) -> str:
         return (f"Started {acad} with {path}, but AutoCAD is not running after "
                 f"{wait:g}s; it may have failed to start. The drawing is saved at {path}.")
     return f"Started AutoCAD ({acad}) and opened {path}"
+
+
+# ---------- Linea, the open-source CAD app ----------
+# 1. The Linea bridge (the MCP server that ships with Linea) listens on 127.0.0.1:5179
+#    and opens the drawing in the Linea tab, starting the browser if needed.
+# 2. Otherwise the Linea desktop app is launched with the file.
+
+LINEA_URL = "http://127.0.0.1:5179"
+
+
+def _linea_bridge(path: Path, url: str, s: System) -> str | None:
+    """Send the drawing to a running Linea bridge. None when no bridge answers."""
+    headers = {"x-linea": "1", "content-type": "application/json"}
+    try:
+        with s.urlopen(urllib.request.Request(url + "/api/status", headers=headers),
+                       timeout=1.5) as r:
+            if json.loads(r.read() or b"{}").get("app") != "linea":
+                return None
+    except Exception:
+        return None
+    data = s.read_bytes(str(path))
+    body = {"name": path.name}
+    if path.suffix.lower() == ".dwg":
+        body["dwg_b64"] = base64.b64encode(data).decode()
+    else:
+        body["dxf"] = data.decode("utf-8", errors="replace")
+    req = urllib.request.Request(url + "/api/open", data=json.dumps(body).encode(),
+                                 headers=headers, method="POST")
+    try:
+        with s.urlopen(req, timeout=150) as r:
+            res = json.loads(r.read() or b"{}")
+    except Exception as exc:  # HTTPError carries the bridge's JSON error
+        detail = getattr(exc, "read", lambda: b"")()
+        try:
+            msg = json.loads(detail).get("error") or str(exc)
+        except Exception:
+            msg = str(exc)
+        return f"The Linea bridge could not open {path.name}: {msg}. The drawing is saved at {path}."
+    return (f"Opened {path} in Linea ({res.get('objects', '?')} objects, "
+            f"{res.get('layers', '?')} layers)")
+
+
+def _find_linea_windows(app: str, s: System) -> str | None:
+    if app and _looks_like_path(app) and s.is_file(app):
+        return app
+    roots = [s.environ.get("LOCALAPPDATA", ""), *_program_files(s.environ)]
+    for root in filter(None, roots):
+        for rel in (r"Linea\linea.exe", r"Linea\Linea.exe", r"Programs\Linea\linea.exe"):
+            if s.is_file(cand := ntpath.join(root, rel)):
+                return cand
+    return s.which("linea")
+
+
+def open_in_linea(path: Path, app: str = "Linea", url: str = LINEA_URL,
+                  system: System | None = None) -> str:
+    s = system or System()
+    done = _linea_bridge(path, url.rstrip("/"), s)
+    if done:
+        return done
+    if s.platform == "darwin":
+        r = s.run(["open", "-a", app, str(path)], capture_output=True, text=True)
+        if r.returncode == 0:
+            return f"Opened {path} in the Linea app"
+    elif s.platform == "win32":
+        exe = _find_linea_windows(app, s)
+        if exe:
+            try:
+                _spawn([exe, str(path)], s)
+                return f"Opened {path} in the Linea app ({exe})"
+            except OSError:
+                pass
+    elif exe := s.which("linea"):
+        s.popen([exe, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+        return f"Opened {path} in the Linea app ({exe})"
+    return (f"Linea isn't running and the Linea app wasn't found. Start Linea (the desktop "
+            f"app, or the Linea MCP bridge, which serves it at {url}) and try again, or open "
+            f"the file yourself. The drawing is saved at {path}.")

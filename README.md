@@ -345,6 +345,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `measure_3d(handles=None)` | Volume, surface area and bounding box of 3D shapes |
 | `set_view(view="se_iso")` | Make AutoCAD open the drawing in an isometric (or other) view |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
+| `open_in_linea()` | Save and open the drawing in Linea, the open-source CAD app (running app or bridge first, then the desktop app). Settings: `LINEA_APP`, `LINEA_URL` |
 | `save_as(name)` | Save as a new DXF and make that the current file; never overwrites (a `.dwg` name works like `save_as_dwg`) |
 | `save_as_dwg(name, version=None)` | Write the drawing as a new DWG file; never overwrites (see below) |
 
