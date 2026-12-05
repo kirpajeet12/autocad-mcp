@@ -35,6 +35,10 @@ jobs:
         run: uv run python scripts/smoke_stdio.py
         timeout-minutes: 5
 
+      - name: Cursor plugin launch test (copied plugin folder, mcp.json as Cursor runs it)
+        run: uv run python scripts/smoke_plugin.py
+        timeout-minutes: 15
+
   # Real DWG round-trips with the free ODA File Converter, downloaded from opendesign.com
   # (anonymous download, no account). Review ODA's terms before relying on this; set the
   # repository variable SKIP_ODA_CI=true to turn the job off.
