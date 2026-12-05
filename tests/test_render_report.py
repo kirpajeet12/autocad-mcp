@@ -200,12 +200,15 @@ def test_unsupported_objects_are_counted(tmp_path):
     text = (tmp_path / "a.dxf").read_text()
     proxy = ("  0\nACAD_PROXY_ENTITY\n  5\nABC1\n330\n1F\n100\nAcDbEntity\n  8\n0\n"
              "100\nAcDbProxyEntity\n 90\n498\n 91\n499\n 95\n0\n 70\n0\n")
-    unknown = "  0\nVOLTAS_THING\n  5\nABC2\n330\n0\n100\nAcDbVoltas\n  1\nhello\n"
+    entity = "  0\nVOLTAS_PIPE\n  5\nABC2\n330\n1F\n100\nAcDbEntity\n  8\n0\n100\nAcDbVoltasPipe\n"
+    vertical = "  0\nAEC_THING\n  5\nABC3\n330\n0\n100\nAcDbAecThing\n  1\nhello\n"
+    data = "  0\nVOLTAS_DATA\n  5\nABC4\n330\n0\n100\nAcDbVoltasData\n  1\nhello\n"
     end_of_entities = text.index("  0\nENDSEC", text.index("ENTITIES\n"))
-    text = text[:end_of_entities] + proxy + text[end_of_entities:]
+    text = text[:end_of_entities] + proxy + entity + text[end_of_entities:]
     end_of_objects = text.rfind("  0\nENDSEC", 0, text.index("  0\nEOF"))
-    text = text[:end_of_objects] + unknown + text[end_of_objects:]
+    text = text[:end_of_objects] + vertical + data + text[end_of_objects:]
     (tmp_path / "b.dxf").write_text(text)
     c = report.unsupported(ezdxf.readfile(tmp_path / "b.dxf"))
-    assert c == {"ACAD_PROXY_ENTITY": 1, "VOLTAS_THING": 1}
-    assert report.unsupported_summary(c).startswith("Proxy or unsupported objects: 2 (")
+    # VOLTAS_DATA is kept as data and written back unchanged, like SCALE or TABLESTYLE
+    assert c == {"ACAD_PROXY_ENTITY": 1, "VOLTAS_PIPE": 1, "AEC_THING": 1}
+    assert report.unsupported_summary(c).startswith("Proxy or unsupported objects: 3 (")

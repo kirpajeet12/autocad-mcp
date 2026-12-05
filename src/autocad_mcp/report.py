@@ -199,8 +199,8 @@ def layouts_summary(items: list[LayoutInfo]) -> str:
     if not items:
         return "Layout tabs: none"
     return f"Layout tabs ({len(items)}): " + ", ".join(
-        f"{l.name} ({l.entities} entities, {l.viewports} viewport{'s' if l.viewports != 1 else ''})"
-        for l in items)
+        f"{l.name} ({l.entities} {'entity' if l.entities == 1 else 'entities'}, "
+        f"{l.viewports} viewport{'' if l.viewports == 1 else 's'})" for l in items)
 
 
 def layer_desc(layer) -> str:
@@ -213,14 +213,29 @@ def layer_desc(layer) -> str:
     return f"{layer.dxf.name} ({', '.join([color, *state])})"
 
 
+VERTICAL_PREFIXES = ("AEC", "MAP", "AECC", "AECB", "ACPP", "ACMP")
+
+
 def unsupported(doc: Drawing) -> Counter:
-    """Proxy objects (from AutoCAD verticals such as MEP) and object types ezdxf keeps only
-    as raw data, by type name."""
+    """By type name: proxy objects (from AutoCAD verticals such as MEP), entity types ezdxf
+    can't draw, and non-graphical objects from verticals. Standard AutoCAD objects that
+    ezdxf only keeps as data (SCALE, TABLESTYLE, ...) are written back unchanged and not
+    counted."""
     from ezdxf.entities.dxfentity import DXFTagStorage
+
+    def from_vertical(name: str) -> bool:
+        if name.startswith(VERTICAL_PREFIXES):
+            return True
+        return any(c.dxf.name == name and c.dxf.get("was_a_proxy", 0)
+                   for c in doc.classes.classes.values())
+
     c: Counter = Counter()
     for e in doc.entitydb.values():
-        if e.dxftype() in PROXY_TYPES or isinstance(e, DXFTagStorage):
-            c[e.dxftype()] += 1
+        name = e.dxftype()
+        if name in PROXY_TYPES:
+            c[name] += 1
+        elif isinstance(e, DXFTagStorage) and (e.is_graphic_entity or from_vertical(name)):
+            c[name] += 1
     return c
 
 
