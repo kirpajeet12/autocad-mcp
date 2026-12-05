@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,8 @@ from autocad_mcp import launcher
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
 
-DRAWINGS_DIR = Path(os.environ.get("AUTOCAD_MCP_DIR", Path.home() / "AutoCAD-Claude"))
+DRAWINGS_DIR = Path(os.path.expandvars(
+    os.environ.get("AUTOCAD_MCP_DIR", str(Path.home() / "AutoCAD-Claude")))).expanduser()
 AUTOCAD_APP = os.environ.get("AUTOCAD_APP", "AutoCAD 2027")
 STARTUP_WAIT = float(os.environ.get("AUTOCAD_STARTUP_WAIT", "20"))
 UNITS = {"unitless": 0, "in": 1, "ft": 2, "mm": 4, "cm": 5, "m": 6}
@@ -53,13 +55,36 @@ def _save() -> None:
         from ezdxf import zoom
         if len(_doc.modelspace()):
             zoom.extents(_doc.modelspace(), factor=1.1)  # AutoCAD opens framed on the drawing
-        _doc.saveas(_path)
+        try:
+            _doc.saveas(_path)
+        except PermissionError as exc:  # Windows locks files that another program has open
+            raise ValueError(
+                f"Cannot write {_path} ({exc.strerror or exc}). It is probably open in "
+                f"AutoCAD or another program: close it there, or use save_as with a new "
+                f"name. The change is kept in memory and will be saved on the next edit."
+            ) from exc
 
 
-def _resolve(name_or_path: str) -> Path:
+_INVALID_NAME_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                   *(f"LPT{i}" for i in range(1, 10))}
+
+
+def _safe_filename(name: str) -> str:
+    """File name that is valid on Windows and macOS, so drawings can be shared.
+    (On Windows a ':' would otherwise silently write an NTFS alternate data stream.)"""
+    name = _INVALID_NAME_CHARS.sub("_", name).rstrip(" .") or "drawing"
+    if name.split(".")[0].upper() in _RESERVED_NAMES:
+        name = "_" + name
+    return name
+
+
+def _resolve(name_or_path: str, for_write: bool = False) -> Path:
     p = Path(name_or_path).expanduser()
     if not p.is_absolute():
         p = DRAWINGS_DIR / p
+    if for_write:
+        p = p.with_name(_safe_filename(p.name))
     if p.suffix.lower() != ".dxf":
         p = p.with_suffix(".dxf")
     return p
@@ -175,7 +200,7 @@ def new_drawing(name: str, units: str = "mm") -> str:
     name: file name or path (saved under ~/AutoCAD-Claude by default).
     units: mm, cm, m, in, ft, or unitless."""
     global _doc, _path
-    path = _resolve(name)
+    path = _resolve(name, for_write=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = UNITS.get(units, 4)
@@ -201,7 +226,10 @@ def open_drawing(path: str) -> str:
 def list_drawings() -> list[str]:
     """List DXF files in the drawings folder (~/AutoCAD-Claude)."""
     DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
-    return sorted(str(p) for p in DRAWINGS_DIR.rglob("*.dxf"))
+    # suffix check instead of glob("*.dxf"): globbing is case-sensitive on macOS/Linux,
+    # and files from Windows are often named *.DXF
+    return sorted(str(p) for p in DRAWINGS_DIR.rglob("*")
+                  if p.suffix.lower() == ".dxf" and p.is_file())
 
 
 @mcp.tool()
@@ -407,7 +435,7 @@ def save_as(name: str) -> str:
     """Save the current drawing under a new name/path and make that the current file."""
     global _path
     _require()
-    _path = _resolve(name)
+    _path = _resolve(name, for_write=True)
     _path.parent.mkdir(parents=True, exist_ok=True)
     _save()
     return f"Saved as {_path}"
