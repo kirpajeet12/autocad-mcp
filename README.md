@@ -57,7 +57,8 @@ below); the plugin runs the server with `uv`. For DWG files, also install the
 
 Once the plugin is listed, find **autocad-mcp** in the [Cursor Marketplace](https://cursor.com/marketplace)
 and install it. The first start downloads Python 3.12 (if needed) and the dependencies into the
-plugin folder (a few hundred MB unpacked), which can take a few minutes on a slow connection.
+plugin folder (about 60 MB to download, about 200 MB unpacked), which can take a minute on a
+slow connection.
 If the server shows as failed the first time, wait and reload the window.
 
 ### Test it locally before it is listed
