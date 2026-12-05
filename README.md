@@ -214,6 +214,14 @@ The MCP endpoint is `/mcp`, downloads are served from `/files/<drawing_id>/<name
 | `DXF_DATA_DIR` | `/tmp/dxf-drafter` | Where drawings are stored |
 | `DXF_TTL_HOURS` | `72` | Drawings older than this are deleted |
 | `DXF_MAX_DRAWINGS` | `5000` | Most drawings stored at once |
+| `DXF_S3_BUCKET` | none | Store drawings in this S3 bucket (under `drawings/`) instead of on disk; expire them with a bucket lifecycle rule |
+
+### Public instance
+
+A public instance runs on AWS Lambda (Lambda Web Adapter + S3) at
+`https://c7ivznzb5iq6lejm3js3faga2a0bfsoj.lambda-url.us-east-1.on.aws/mcp`. Add that URL in Claude under
+Settings > Connectors > Add custom connector. No sign-in is needed. To deploy your own, run
+`deploy/aws/build.sh` and follow the notes at the top of it.
 
 ## What it runs and accesses
 

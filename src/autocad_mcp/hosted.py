@@ -10,6 +10,8 @@ Environment:
   PUBLIC_URL        public https base URL, used to build download links
   DXF_DATA_DIR      where drawings are stored (default /tmp/dxf-drafter)
   DXF_TTL_HOURS     drawings older than this are deleted (default 72)
+  DXF_S3_BUCKET     store drawings in this S3 bucket (expiry via a lifecycle rule)
+  BLOB_READ_WRITE_TOKEN  store drawings in Vercel Blob
 """
 
 from __future__ import annotations
@@ -125,7 +127,37 @@ class _BlobStore:
         return n
 
 
-_store_impl = _BlobStore() if os.environ.get("BLOB_READ_WRITE_TOKEN") else _DiskStore()
+class _S3Store:
+    """Amazon S3 (set DXF_S3_BUCKET). Expiry is left to the bucket's lifecycle rule on
+    the drawings/ prefix, so cleanup here only counts nothing."""
+    PREFIX = "drawings/"
+
+    def __init__(self, bucket: str) -> None:
+        import boto3  # available in the AWS Lambda Python runtime
+        self.bucket = bucket
+        self.s3 = boto3.client("s3")
+
+    def read(self, drawing_id: str) -> bytes | None:
+        try:
+            obj = self.s3.get_object(Bucket=self.bucket, Key=f"{self.PREFIX}{drawing_id}.dxf")
+        except self.s3.exceptions.NoSuchKey:
+            return None
+        return obj["Body"].read()
+
+    def write(self, drawing_id: str, data: bytes) -> None:
+        self.s3.put_object(Bucket=self.bucket, Key=f"{self.PREFIX}{drawing_id}.dxf",
+                           Body=data, ContentType="application/dxf")
+
+    def cleanup_and_count(self) -> int:
+        return 0
+
+
+if os.environ.get("DXF_S3_BUCKET"):
+    _store_impl = _S3Store(os.environ["DXF_S3_BUCKET"])
+elif os.environ.get("BLOB_READ_WRITE_TOKEN"):
+    _store_impl = _BlobStore()
+else:
+    _store_impl = _DiskStore()
 
 
 def _check_id(drawing_id: str) -> None:
