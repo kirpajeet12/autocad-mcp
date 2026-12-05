@@ -3,7 +3,8 @@
 An MCP server that lets an AI assistant (Cursor, Claude Code, Claude Desktop, Grok, or any MCP
 client) draw in **AutoCAD on Windows or Mac**. The assistant builds and edits DXF drawings with
 [ezdxf](https://ezdxf.mozman.at/), renders PNG previews so it can check its own work, and opens
-the result in AutoCAD.
+the result in AutoCAD. With the free ODA File Converter installed it also opens **DWG** files and
+saves new DWG revisions (see [DWG files](#dwg-files)).
 
 It runs locally on your computer. No cloud service and no API keys are needed.
 
@@ -24,6 +25,7 @@ It runs locally on your computer. No cloud service and no API keys are needed.
 - AutoCAD (or AutoCAD LT) for Windows, or AutoCAD for Mac. AutoCAD is only needed for
   `open_in_autocad`; drawing and previewing work without it (also on Linux).
 - An MCP client, such as Cursor, Claude Code, Claude Desktop or Grok
+- Optional, for DWG files: the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter)
 
 ## Install
 
@@ -193,6 +195,7 @@ the defaults:
 | `AUTOCAD_MCP_DIR` | `~/AutoCAD-Claude` | Folder where drawings are saved and listed. `~` and environment variables such as `%USERPROFILE%` are expanded |
 | `AUTOCAD_APP` | `AutoCAD 2027` | Which AutoCAD to open files with (see below) |
 | `AUTOCAD_STARTUP_WAIT` | `20` | Seconds to wait after starting AutoCAD when it was not already running |
+| `ODAFC_PATH` | found automatically | ODA File Converter program (or its folder, or on macOS the `.app`), for DWG files |
 
 ### `AUTOCAD_APP`
 
@@ -226,8 +229,8 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | Tool | What it does |
 | --- | --- |
 | `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless |
-| `open_drawing(path)` | Open an existing DXF and make it current |
-| `list_drawings()` | List DXF files in the drawings folder |
+| `open_drawing(path)` | Open an existing DXF, or a DWG (read into a working DXF copy), and make it current |
+| `list_drawings()` | List DXF and DWG files in the drawings folder |
 | `drawing_info()` | Path, units, layers, entity counts and extents of the current drawing |
 | `add_layer(name, color, linetype, lineweight)` | Create or update a layer |
 | `add_entities(entities)` | Add many shapes in one call (see below) |
@@ -239,7 +242,8 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
 | `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
-| `save_as(name)` | Save under a new name and make that the current file |
+| `save_as(name)` | Save under a new name and make that the current file (a `.dwg` name works like `save_as_dwg`) |
+| `save_as_dwg(name, version=None)` | Write the drawing as a new DWG file; never overwrites (see below) |
 
 ### Shapes for `add_entities`
 
@@ -287,9 +291,62 @@ open_in_autocad {}
 
 The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
 
+## DWG files
+
+AutoCAD's own format, DWG, is closed, so the server converts DWG files with the free
+**ODA File Converter** from the Open Design Alliance, through ezdxf's
+[odafc add-on](https://ezdxf.mozman.at/docs/addons/odafc.html). Everything else works without it.
+
+**License:** the ODA File Converter is free to download, but it is ODA's software under ODA's
+terms, not part of this project. Review ODA's terms (or ask ODA) before using it for company work.
+
+### Install the ODA File Converter
+
+Download it from <https://www.opendesign.com/guestfiles/oda_file_converter>, then:
+
+- **Windows:** run the `.msi`. It installs to `C:\Program Files\ODA\ODAFileConverter <version>\`,
+  which the server finds by itself (newest version first).
+- **macOS:** run the `.pkg` (or open the `.dmg` and drag the app to Applications); pick arm64 for
+  Apple silicon or x64 for Intel. The server looks for
+  `/Applications/ODAFileConverter.app` and `~/Applications/ODAFileConverter.app`. The converter
+  may briefly show its window while it works.
+- **Linux:** install the `.deb` (e.g. `sudo apt install ./ODAFileConverter_*.deb`) or `.rpm` so
+  `ODAFileConverter` is on `PATH`, plus **Xvfb** so it can run without opening a window
+  (`sudo apt install xvfb`). On Ubuntu it also needs `libopengl0 libegl1 libxkbcommon-x11-0`.
+
+If it is installed somewhere else (or you use the Linux AppImage), set `ODAFC_PATH` to the program:
+
+```json
+"env": { "ODAFC_PATH": "D:\\Tools\\ODA\\ODAFileConverter.exe" }
+```
+
+```json
+"env": { "ODAFC_PATH": "/Applications/ODAFileConverter.app" }
+```
+
+If the converter isn't found, the DWG tools say so and give the download link. Without it you
+can still work with DWGs by saving them as DXF in AutoCAD (File > Save As > DXF).
+
+### Workflow
+
+1. **Open the DWG:** `open_drawing("P:/Projects/1234/Plant room.dwg")`. The DWG is copied and
+   converted; the assistant edits a working copy `Plant room.dxf` in the drawings folder. The
+   original DWG is never modified. `drawing_info` shows the source DWG and its version.
+2. **Preview** it to check the drawing came in correctly.
+3. **Edit** the copy (`add_entities`, `transform_entities`...). Each edit saves the working DXF.
+4. **Save a new DWG revision:** `save_as_dwg("Plant room rev B")`. It is written to the drawings
+   folder in the same DWG version as the source (R2018 for new drawings), or the version you ask
+   for, e.g. `version="R2013"` for older AutoCAD (an AutoCAD year such as `2024` also works).
+   It never overwrites a file: if `Plant room rev B.dwg` exists, it writes
+   `Plant room rev B (2).dwg`, and so on.
+5. **Open in AutoCAD:** `open_in_autocad()` opens the new DWG (or the working DXF if you edited
+   after saving the DWG).
+
 ## Limits
 
-- Works with **DXF** files. For a DWG, open it in AutoCAD and use File > Save As > DXF first.
+- Works with **DXF** files; **DWG** files need the ODA File Converter (see [DWG files](#dwg-files)).
+  Objects that ezdxf doesn't support (for example some proxy objects from AutoCAD verticals) may
+  not survive a DWG round-trip, so check the new revision in AutoCAD.
 - Not live: the server edits the file and AutoCAD shows it when opened. If the drawing is already
   open in AutoCAD, close that tab and open it again (or run `REOPEN`) to see the latest changes.
   On Windows, a file that is open in another program may be locked; the server then reports that
@@ -312,4 +369,7 @@ uv run pytest                          # unit tests (AutoCAD and OS calls are mo
 uv run python scripts/smoke_stdio.py   # start the server over stdio and call its tools
 ```
 
-CI runs both on Ubuntu, Windows and macOS (`.github/workflows/ci.yml`).
+The real DWG round-trip test runs only when the ODA File Converter is installed and is skipped
+otherwise. CI runs everything on Ubuntu, Windows and macOS (`.github/workflows/ci.yml`); the `dwg`
+job downloads and installs the ODA File Converter on each runner (set the repository variable
+`SKIP_ODA_CI=true` to turn it off).
