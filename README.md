@@ -420,6 +420,40 @@ can still work with DWGs by saving them as DXF in AutoCAD (File > Save As > DXF)
 5. **Open in AutoCAD:** `open_in_autocad()` opens the new DWG (or the working DXF if you edited
    after saving the DWG).
 
+### Check a real DWG
+
+`scripts/dwg_check.py` shows what one of your drawings would lose in the connector's round trip,
+before you rely on it. It starts the connector the same way Cursor does, opens the DWG, saves it
+straight back as a new DWG, reopens that, and compares the two: layouts, entity types per layout,
+layers, xrefs, hatch patterns, block attributes, text, units, and proxy objects from AutoCAD MEP
+and other verticals. Everything happens in a temporary folder, and it checks the original's
+SHA-256 before and after (it exits with an error if the file changed). It needs uv and the
+[ODA File Converter](#install-the-oda-file-converter).
+
+Get this branch:
+
+```bash
+git clone --branch cursor/windows-autocad-support-5001 https://github.com/kirpajeet12/autocad-mcp ~/autocad-mcp
+```
+
+If you already cloned the repo there, update it instead:
+
+```bash
+git -C ~/autocad-mcp fetch origin
+git -C ~/autocad-mcp switch cursor/windows-autocad-support-5001
+git -C ~/autocad-mcp pull
+```
+
+Then run it on a drawing:
+
+```bash
+uv run --directory ~/autocad-mcp python scripts/dwg_check.py "/path/to/drawing.dwg"
+```
+
+On Windows (PowerShell), use `$HOME\autocad-mcp` instead of `~/autocad-mcp`. A result of
+`nothing` under "What the round trip changed" means the counts matched; still open the new
+revision in AutoCAD to check how it looks.
+
 ## Limits
 
 - Works with **DXF** files; **DWG** files need the ODA File Converter (see [DWG files](#dwg-files)).
