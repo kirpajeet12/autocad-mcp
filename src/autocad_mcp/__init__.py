@@ -7,6 +7,7 @@ through the ODA File Converter.
 
 from __future__ import annotations
 
+import io
 import math
 import os
 import re
@@ -17,16 +18,19 @@ import ezdxf
 from ezdxf.document import Drawing
 from ezdxf.lldxf.const import acad_release
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from autocad_mcp import dwg, launcher, render, report
 
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
 
+# `or`: plugin settings left empty arrive as empty strings
 DRAWINGS_DIR = Path(os.path.expandvars(
-    os.environ.get("AUTOCAD_MCP_DIR", str(Path.home() / "AutoCAD-Claude")))).expanduser()
-AUTOCAD_APP = os.environ.get("AUTOCAD_APP", "AutoCAD 2027")
-STARTUP_WAIT = float(os.environ.get("AUTOCAD_STARTUP_WAIT", "20"))
+    os.environ.get("AUTOCAD_MCP_DIR") or str(Path.home() / "AutoCAD-Claude"))).expanduser()
+AUTOCAD_APP = os.environ.get("AUTOCAD_APP") or "AutoCAD 2027"
+STARTUP_WAIT = float(os.environ.get("AUTOCAD_STARTUP_WAIT") or "20")
 UNITS = {"unitless": 0, "in": 1, "ft": 2, "mm": 4, "cm": 5, "m": 6}
 
 mcp = MCPServer(
@@ -43,6 +47,21 @@ mcp = MCPServer(
     ),
 )
 
+def _ann(title: str, *, read_only: bool = False, destructive: bool = False,
+         idempotent: bool = False) -> dict:
+    """Tool title plus annotations. Every tool works on local files only (closed world)."""
+    return {
+        "title": title,
+        "annotations": ToolAnnotations(
+            title=title,
+            read_only_hint=read_only,
+            destructive_hint=None if read_only else destructive,
+            idempotent_hint=idempotent,
+            open_world_hint=False,
+        ),
+    }
+
+
 _doc: Drawing | None = None
 _path: Path | None = None
 _source: Path | None = None  # DXF/DWG the current drawing was read from (never written)
@@ -55,7 +74,7 @@ _last_dwg: tuple[Path, int] | None = None  # last save_as_dwg target and _edits 
 
 def _require() -> Drawing:
     if _doc is None:
-        raise ValueError("No drawing is open. Call new_drawing or open_drawing first.")
+        raise ToolError("No drawing is open. Call new_drawing or open_drawing first.")
     return _doc
 
 
@@ -77,7 +96,7 @@ def _save(edit: bool = True) -> None:
         _edits += 1
     if _doc is not None and _path is not None:
         if _source is not None and _same_file(_path, _source):
-            raise ValueError(f"Refusing to write the source file {_source}.")
+            raise ToolError(f"Refusing to write the source file {_source}.")
         if not _doc.header.custom_vars.has_tag(_MARKER):
             _doc.header.custom_vars.append(_MARKER, _MARKER_VALUE)
         from ezdxf import zoom
@@ -89,7 +108,7 @@ def _save(edit: bool = True) -> None:
         try:
             _doc.saveas(_path)
         except PermissionError as exc:  # Windows locks files that another program has open
-            raise ValueError(
+            raise ToolError(
                 f"Cannot write {_path} ({exc.strerror or exc}). It is probably open in "
                 f"AutoCAD or another program: close it there, or use save_as with a new "
                 f"name. The change is kept in memory and will be saved on the next edit."
@@ -154,6 +173,26 @@ def _is_working_file(path: Path, doc: Drawing) -> bool:
             and doc.header.custom_vars.get(_MARKER) == _MARKER_VALUE)
 
 
+def _entities(handles: list[str]) -> tuple[list, list[str]]:
+    """Model-space entities for these handles, plus the handles that weren't found."""
+    msp = _require().modelspace()
+    found, missing = [], []
+    for h in handles:
+        e = _doc.entitydb.get(str(h).upper())
+        if e is not None and e.is_alive and e in msp:
+            found.append(e)
+        else:
+            missing.append(h)
+    if not found:
+        raise ToolError(f"No shapes found in model space for handles {missing}. "
+                        "Use list_entities to see valid handles.")
+    return found, missing
+
+
+def _missing_note(missing: list[str]) -> str:
+    return f" Not found: {missing}" if missing else ""
+
+
 def _attribs(spec: dict) -> dict:
     a: dict[str, Any] = {"layer": spec.get("layer", "0")}
     if "color" in spec:
@@ -172,7 +211,11 @@ def _color(c: int | str) -> int:
         return c
     if c.lower() in _NAMED:
         return _NAMED[c.lower()]
-    return int(c)
+    try:
+        return int(c)
+    except ValueError:
+        raise ToolError(f"Unknown color '{c}'. Use an AutoCAD color number (1-255) or one of: "
+                        f"{', '.join(_NAMED)}") from None
 
 
 def _xy(p) -> tuple[float, float]:
@@ -230,7 +273,7 @@ def _add_one(msp, spec: dict):
         return h
     if t == "point":
         return msp.add_point(_xy(spec["position"]), dxfattribs=a)
-    raise ValueError(f"Unknown entity type '{t}'")
+    raise ToolError(f"Unknown entity type '{t}'")
 
 
 def _describe(e) -> dict:
@@ -258,17 +301,20 @@ def _describe(e) -> dict:
 
 # ---------- tools ----------
 
-@mcp.tool()
+@mcp.tool(**_ann("New drawing"))
 def new_drawing(name: str, units: str = "mm") -> str:
     """Create a new empty drawing (DXF, AutoCAD 2018 format) and make it current.
     name: file name or path (saved under ~/AutoCAD-Claude by default). A .dwg name
-    creates the working .dxf; call save_as_dwg to write the DWG.
+    creates the working .dxf; call save_as_dwg to write the DWG. Never overwrites: if the
+    name exists, ' (2)', ' (3)'... is added; use open_drawing to edit an existing file.
     units: mm, cm, m, in, ft, or unitless."""
+    if units not in UNITS:
+        raise ToolError(f"Unknown units '{units}'. Use one of: {', '.join(UNITS)}")
     requested = _resolve(name, for_write=True)
     _set_current(None, None)
     path = _new_file(requested)
     doc = ezdxf.new("R2018", setup=True)
-    doc.header["$INSUNITS"] = UNITS.get(units, 4)
+    doc.header["$INSUNITS"] = UNITS[units]
     doc.header["$MEASUREMENT"] = 0 if units in ("in", "ft") else 1
     _set_current(doc, path)
     _save()
@@ -276,7 +322,7 @@ def new_drawing(name: str, units: str = "mm") -> str:
     return f"Created {path} ({units}){_not_overwritten(path, requested)}{hint}"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Open drawing"))  # writes a working copy, never the original
 def open_drawing(path: str) -> str:
     """Open an existing DXF or DWG file and make it current. The file is read into a new
     working DXF in the drawings folder and is never modified (DWGs are converted with the
@@ -288,8 +334,11 @@ def open_drawing(path: str) -> str:
         return _open_dwg(_resolve(path, suffix=".dwg"))
     p = _resolve(path)
     if not p.is_file():
-        raise ValueError(f"File not found: {p}")
-    doc = ezdxf.readfile(p)
+        raise ToolError(f"File not found: {p}")
+    try:
+        doc = ezdxf.readfile(p)
+    except (OSError, ezdxf.DXFError) as exc:
+        raise ToolError(f"Could not read {p} as DXF: {exc}") from exc
     if _is_working_file(p, doc):
         _set_current(doc, p)
         return drawing_info()
@@ -305,11 +354,13 @@ def open_drawing(path: str) -> str:
 
 def _open_dwg(src: Path) -> str:
     if not src.is_file():
-        raise ValueError(f"File not found: {src}")
+        raise ToolError(f"File not found: {src}")
     try:
         doc, version = dwg.read_dwg(src)
     except dwg.DWGUnavailable as exc:
         return str(exc)
+    except ValueError as exc:  # not a DWG, or a format the converter can't read
+        raise ToolError(str(exc)) from exc
     _set_current(None, None)
     report.relink(doc, src.resolve().parent)
     work = _working_copy(src)
@@ -319,7 +370,7 @@ def _open_dwg(src: Path) -> str:
             f"changed. Use save_as_dwg to write a new DWG revision.\n{drawing_info()}")
 
 
-@mcp.tool()
+@mcp.tool(**_ann("List drawings", read_only=True))
 def list_drawings() -> list[str]:
     """List DXF and DWG files in the drawings folder (~/AutoCAD-Claude)."""
     DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -329,7 +380,7 @@ def list_drawings() -> list[str]:
                   if p.suffix.lower() in (".dxf", ".dwg") and p.is_file())
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Drawing info", read_only=True))
 def drawing_info() -> str:
     """Summary of the current drawing: path, units, layers with colours and on/off/frozen
     state, model-space entity counts and extents, layout tabs with entity and viewport
@@ -367,7 +418,7 @@ def _base_dir() -> Path | None:
     return _path.parent if _path is not None else None
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Add or update layer", idempotent=True))
 def add_layer(name: str, color: int | str = 7, linetype: str = "Continuous",
               lineweight: int = -3) -> str:
     """Create or update a layer. color: ACI number (1 red, 2 yellow, 3 green, 4 cyan,
@@ -385,7 +436,7 @@ def add_layer(name: str, color: int | str = 7, linetype: str = "Continuous",
     return f"Layer '{name}' ready"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Add shapes"))
 def add_entities(entities: list[dict]) -> str:
     """Add many entities in one call. Each item is a dict with "type" plus fields:
     - line: start [x,y], end [x,y]
@@ -414,7 +465,7 @@ def add_entities(entities: list[dict]) -> str:
     return out + (f"\nErrors: {errors}" if errors else "")
 
 
-@mcp.tool()
+@mcp.tool(**_ann("List shapes", read_only=True))
 def list_entities(layer: str | None = None, entity_type: str | None = None,
                   limit: int = 200) -> list[dict]:
     """List entities in model space with their geometry. Filter by layer and/or type
@@ -431,21 +482,18 @@ def list_entities(layer: str | None = None, entity_type: str | None = None,
     return out
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Delete shapes", destructive=True, idempotent=True))
 def delete_entities(handles: list[str]) -> str:
     """Delete entities by handle."""
-    doc = _require()
-    n = 0
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is not None and e.is_alive:
-            doc.modelspace().delete_entity(e)
-            n += 1
+    found, missing = _entities(handles)
+    msp = _doc.modelspace()
+    for e in found:
+        msp.delete_entity(e)
     _save()
-    return f"Deleted {n} of {len(handles)}"
+    return f"Deleted {len(found)} of {len(handles)}." + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Move, rotate, scale or copy shapes", destructive=True))
 def transform_entities(handles: list[str], dx: float = 0, dy: float = 0,
                        rotate_deg: float = 0, scale: float = 1,
                        base: list[float] | None = None, copy: bool = False) -> str:
@@ -457,29 +505,24 @@ def transform_entities(handles: list[str], dx: float = 0, dy: float = 0,
     bx, by = (base or [0, 0])[:2]
     m = (Matrix44.translate(-bx, -by, 0) @ Matrix44.scale(scale) @
          Matrix44.z_rotate(math.radians(rotate_deg)) @ Matrix44.translate(bx + dx, by + dy, 0))
+    found, missing = _entities(handles)
     result = []
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is None:
-            continue
+    for e in found:
         if copy:
             e = e.copy()
             msp.add_entity(e)
         e.transform(m)
         result.append(e.dxf.handle)
     _save()
-    return f"Transformed: {result}"
+    return f"Transformed: {result}" + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Change shape properties", destructive=True, idempotent=True))
 def set_entity_props(handles: list[str], layer: str | None = None,
                      color: int | str | None = None, text: str | None = None) -> str:
     """Change layer, color, or text content of entities."""
-    doc = _require()
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is None:
-            continue
+    found, missing = _entities(handles)
+    for e in found:
         if layer:
             e.dxf.layer = layer
         if color is not None:
@@ -489,14 +532,16 @@ def set_entity_props(handles: list[str], layer: str | None = None,
         elif text is not None and e.dxftype() == "MTEXT":
             e.text = text
     _save()
-    return f"Updated {len(handles)} entities"
+    return f"Updated {len(found)} entities." + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Define block"))
 def create_block(name: str, entities: list[dict], base_point: list[float] | None = None) -> str:
     """Define a reusable block (e.g. a door, bolt, symbol) from entity specs (same format
     as add_entities, coordinates relative to base_point). Place it with insert_block."""
     doc = _require()
+    if name in doc.blocks:
+        raise ToolError(f"Block '{name}' already exists. Pick another name or insert it.")
     blk = doc.blocks.new(name=name, base_point=tuple((base_point or [0, 0])[:2]))
     for spec in entities:
         _add_one(blk, spec)
@@ -504,29 +549,38 @@ def create_block(name: str, entities: list[dict], base_point: list[float] | None
     return f"Block '{name}' defined with {len(entities)} entities"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Insert block"))
 def insert_block(name: str, position: list[float], rotation: float = 0, scale: float = 1,
                  layer: str = "0") -> str:
     """Insert a block reference."""
-    msp = _require().modelspace()
+    doc = _require()
+    if name not in doc.blocks:
+        raise ToolError(f"No block named '{name}'. Define it with create_block first.")
+    msp = doc.modelspace()
     ref = msp.add_blockref(name, _xy(position), dxfattribs={
         "rotation": rotation, "xscale": scale, "yscale": scale, "layer": layer})
     _save()
     return f"Inserted '{name}' handle {ref.dxf.handle}"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Preview drawing", read_only=True))
 def preview(width_px: int = 1600, dark: bool = False, layout: str | None = None,
             window: list[float] | None = None) -> list:
     """Render the current drawing to a PNG and return it so you can visually check it.
     Default: all of model space. layout: name of a paper-space layout tab (drawing_info
     lists them) to render the sheet as it plots, including what its viewports show.
     window: [xmin, ymin, xmax, ymax] to zoom in, in drawing units (paper units with
-    layout). Entities outside the area and on frozen or off layers are skipped."""
+    layout). Entities outside the area and on frozen or off layers are skipped.
+    The image is rendered in memory; nothing is written to disk."""
+    if not 200 <= width_px <= 4000:
+        raise ToolError("width_px must be between 200 and 4000")
     doc = _require()
-    out = _path.with_suffix(".png")
-    result = render.render(doc, out, layout=layout, window=window, width_px=width_px,
-                           dark=dark, document_dir=_base_dir())
+    out = io.BytesIO()
+    try:
+        result = render.render(doc, out, layout=layout, window=window, width_px=width_px,
+                               dark=dark, document_dir=_base_dir())
+    except ValueError as exc:  # unknown layout or a bad window
+        raise ToolError(str(exc)) from exc
     x0, y0, x1, y1 = (v + 0.0 for v in result.region)  # + 0.0 turns -0.0 into 0.0
     lines = [f"Preview of {result.space}, area [{x0:.4g}, {y0:.4g}] to [{x1:.4g}, {y1:.4g}], "
              f"in {result.seconds:.1f} s: {result.drawn} entities drawn, {result.culled} "
@@ -545,10 +599,10 @@ def preview(width_px: int = 1600, dark: bool = False, layout: str | None = None,
     if missing:
         lines.append("Missing linked images (drawn as an outline or left out): "
                      + ", ".join(str(l.path) for l in missing))
-    return ["\n".join(lines), Image(path=out)]
+    return ["\n".join(lines), Image(data=out.getvalue(), format="png")]
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Open in AutoCAD"))
 def open_in_autocad() -> str:
     """Save and open the current drawing in AutoCAD (macOS or Windows). Opens the DWG
     from the last save_as_dwg if nothing changed since, otherwise the working DXF. If it
@@ -556,10 +610,13 @@ def open_in_autocad() -> str:
     _require()
     target = _last_dwg[0] if _last_dwg and _last_dwg[1] == _edits else _path
     _save(edit=False)
-    return launcher.open_in_autocad(target, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
+    try:
+        return launcher.open_in_autocad(target, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
+    except (RuntimeError, OSError) as exc:
+        raise ToolError(f"{exc}. The drawing is saved at {target}.") from exc
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Save drawing as"))  # always a new file
 def save_as(name: str) -> str:
     """Save the current drawing as a NEW DXF and make that the current file. Never
     overwrites: if the name exists, ' (2)', ' (3)'... is added. A .dwg name writes a new
@@ -583,7 +640,7 @@ def _links_note() -> str:
             + report.links_summary(items))
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Save as DWG"))  # always a new file
 def save_as_dwg(name: str, version: str | None = None) -> str:
     """Write the current drawing as a NEW DWG file (via the ODA File Converter). Never
     overwrites: if the name exists, ' (2)', ' (3)'... is added, and the source DWG is
@@ -594,7 +651,10 @@ def save_as_dwg(name: str, version: str | None = None) -> str:
     global _last_dwg
     doc = _require()
     if version is not None:
-        version = dwg.normalize_version(version)
+        try:
+            version = dwg.normalize_version(version)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
     elif _source_version in dwg.VERSIONS:
         version = _source_version
     else:

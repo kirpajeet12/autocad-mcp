@@ -1,13 +1,14 @@
 [project]
 name = "autocad-mcp"
-version = "0.1.0"
-description = "MCP server for drawing DXF files and opening them in AutoCAD on Windows and macOS"
+version = "0.3.0"
+description = "MCP server for drawing DXF and DWG files and opening them in AutoCAD on Windows and macOS"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "ezdxf>=1.4.5",
     "matplotlib>=3.11.2",
-    "mcp[cli]>=2.3.0",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]

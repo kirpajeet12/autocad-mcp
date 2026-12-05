@@ -16,7 +16,7 @@ import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Iterator, Optional
+from typing import BinaryIO, Iterable, Iterator, Optional
 
 import numpy as np
 from ezdxf import bbox
@@ -41,7 +41,7 @@ WHITE = 0xFFFFFF
 
 @dataclass
 class Preview:
-    path: Path
+    path: Path | BinaryIO  # where the PNG was written
     region: Bounds
     space: str  # "model space" or "layout 'PL-00'"
     seconds: float
@@ -411,7 +411,7 @@ def _paper_region(layout) -> Optional[Bounds]:
     return (lo.x, lo.y, hi.x, hi.y)
 
 
-def render(doc: Drawing, out: Path, *, layout: Optional[str] = None,
+def render(doc: Drawing, out: Path | BinaryIO, *, layout: Optional[str] = None,
            window: Optional[list[float]] = None, width_px: int = 1600, dark: bool = False,
            document_dir: Optional[Path] = None) -> Preview:
     start = time.perf_counter()
@@ -463,7 +463,7 @@ def render(doc: Drawing, out: Path, *, layout: Optional[str] = None,
     ax.set_aspect("auto")  # the view already has the image's aspect (1:1 scale)
     ax.set_xlim(xmin, xmax)
     ax.set_ylim(ymin, ymax)
-    fig.savefig(out, dpi=100, facecolor=ax.get_facecolor())
+    fig.savefig(out, format="png", dpi=100, facecolor=ax.get_facecolor())
     result = Preview(out, (region[0], region[1], region[2], region[3]), space,
                      time.perf_counter() - start, culler.drawn, culler.culled, culler.hidden)
     rw, rh = region[2] - region[0], region[3] - region[1]

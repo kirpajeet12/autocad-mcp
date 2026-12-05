@@ -1,0 +1,47 @@
+{
+  "name": "dxf-drafter",
+  "displayName": "DXF Drafter for AutoCAD",
+  "version": "0.3.0",
+  "description": "Draw and edit 2D CAD drawings (DXF, and DWG through the free ODA File Converter) from Claude, check them with PNG previews, and open them in AutoCAD on Windows or macOS. Runs locally; no cloud service or API keys.",
+  "author": {
+    "name": "Kirpajeet Singh Gill",
+    "url": "https://github.com/kirpajeet12"
+  },
+  "homepage": "https://github.com/kirpajeet12/autocad-mcp#readme",
+  "repository": "https://github.com/kirpajeet12/autocad-mcp",
+  "license": "MIT",
+  "keywords": [
+    "cad",
+    "dxf",
+    "dwg",
+    "autocad",
+    "drafting",
+    "floor-plan",
+    "windows",
+    "macos"
+  ],
+  "documentationUrl": "https://github.com/kirpajeet12/autocad-mcp#readme",
+  "supportUrl": "https://github.com/kirpajeet12/autocad-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/kirpajeet12/autocad-mcp/blob/master/PRIVACY.md",
+  "userConfig": {
+    "drawings_dir": {
+      "type": "string",
+      "title": "Drawings folder",
+      "description": "Folder where drawings are saved and listed",
+      "default": "~/AutoCAD-Claude"
+    },
+    "autocad_app": {
+      "type": "string",
+      "title": "AutoCAD app name",
+      "description": "macOS: the AutoCAD app name in /Applications, such as AutoCAD 2026 or AutoCAD 2027. Windows: an AutoCAD folder name under Program Files\\Autodesk or the full path of acad.exe; if it isn't found, the newest installed AutoCAD is used",
+      "default": "AutoCAD 2027"
+    }
+  },
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": [
+      "pypi.org",
+      "files.pythonhosted.org"
+    ]
+  }
+}

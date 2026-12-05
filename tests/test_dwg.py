@@ -16,6 +16,7 @@ import pytest
 import autocad_mcp as server
 from autocad_mcp import dwg
 from autocad_mcp.launcher import System
+from mcp.server.mcpserver.exceptions import ToolError
 
 PF = r"C:\Program Files"
 WIN_ENV = {"ProgramFiles": PF, "ProgramW6432": PF, "ProgramFiles(x86)": r"C:\Program Files (x86)"}
@@ -310,7 +311,7 @@ def test_save_as_with_dwg_name_exports(drawings, mock_oda):
 
 def test_save_as_dwg_bad_version(drawings, mock_oda):
     server.new_drawing("a")
-    with pytest.raises(ValueError, match="Unsupported DWG version"):
+    with pytest.raises(ToolError, match="Unsupported DWG version"):
         server.save_as_dwg("a", version="R11")
 
 

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "dxf-drafter": {
+      "command": "uv",
+      "args": ["run", "--frozen", "--directory", "${CLAUDE_PLUGIN_ROOT}", "autocad-mcp"],
+      "env": {
+        "AUTOCAD_MCP_DIR": "${user_config.drawings_dir}",
+        "AUTOCAD_APP": "${user_config.autocad_app}"
+      }
+    }
+  }
+}

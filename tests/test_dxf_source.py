@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 
 import ezdxf
@@ -9,6 +10,7 @@ import pytest
 
 import autocad_mcp as server
 from autocad_mcp import dwg
+from mcp.server.mcpserver.exceptions import ToolError
 
 
 @pytest.fixture
@@ -75,7 +77,7 @@ def test_source_dxf_unchanged_after_every_tool(drawings, project, mock_export, m
     server.add_layer("NEW", color="red")
     added = server.add_entities([{"type": "circle", "center": [0, 0], "radius": 5, "layer": "NEW"},
                                  {"type": "line", "start": [0, 0], "end": [1, 1]}])
-    handles = [h.strip() for h in added.split(":", 1)[1].split(",")]
+    handles = ast.literal_eval(added.split(":", 1)[1].strip())
     server.transform_entities(handles[:1], dx=10)
     server.set_entity_props(handles[:1], color="blue")
     server.delete_entities(handles[1:])
@@ -88,10 +90,10 @@ def test_source_dxf_unchanged_after_every_tool(drawings, project, mock_export, m
     server.add_entities([{"type": "point", "position": [2, 2]}])
     server.save_as_dwg("E-101 rev A.dwg")
 
-    assert snapshot(project) == before  # no write, no preview PNG next to the source
+    assert snapshot(project) == before  # no write next to the source
     assert server._source == src.resolve()
     assert sorted(p.name for p in drawings.iterdir()) == [
-        "E-101 rev A.dwg", "E-101 rev A.dxf", "E-101-base.dxf", "E-101-base.png", "E-101.dwg"]
+        "E-101 rev A.dwg", "E-101 rev A.dxf", "E-101-base.dxf", "E-101.dwg"]  # previews stay in memory
     assert len(ezdxf.readfile(work).modelspace()) > 1
 
 
@@ -111,7 +113,7 @@ def test_save_refuses_to_write_the_source(drawings, project):
     src = make_dxf(project / "a.dxf")
     server.open_drawing(str(src))
     server._path = src
-    with pytest.raises(ValueError, match="Refusing to write the source file"):
+    with pytest.raises(ToolError, match="Refusing to write the source file"):
         server.add_entities([{"type": "point", "position": [0, 0]}])
 
 
@@ -208,5 +210,5 @@ def test_save_as_never_overwrites(drawings):
 
 
 def test_open_missing_dxf(drawings):
-    with pytest.raises(ValueError, match="File not found"):
+    with pytest.raises(ToolError, match="File not found"):
         server.open_drawing("nope")

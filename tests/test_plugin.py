@@ -71,9 +71,40 @@ def test_manifest_fields():
                                         for k in MANIFEST["keywords"])
 
 
-def test_license_field_has_a_license_file():
-    if "license" in MANIFEST:
-        assert any((ROOT / n).is_file() for n in ("LICENSE", "LICENSE.md", "LICENSE.txt"))
+def test_license_field_matches_the_license_file():
+    files = [ROOT / n for n in ("LICENSE", "LICENSE.md", "LICENSE.txt") if (ROOT / n).is_file()]
+    assert ("license" in MANIFEST) == bool(files), "license field and LICENSE file go together"
+    if files:
+        assert MANIFEST["license"] == CLAUDE["license"] == PYPROJECT["project"]["license"]
+        if files[0].read_text(encoding="utf-8").startswith("MIT License"):
+            assert MANIFEST["license"] == "MIT"
+
+
+# ---------- Claude plugin (.claude-plugin/, .mcp.json) next to the Cursor one ----------
+
+CLAUDE = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+CLAUDE_MCP = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
+USER_CONFIG_RE = re.compile(r"\$\{user_config\.([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def test_one_version_for_both_plugins():
+    assert MANIFEST["version"] == CLAUDE["version"] == PYPROJECT["project"]["version"]
+
+
+def test_claude_mcp_launches_the_console_script():
+    scripts = PYPROJECT["project"]["scripts"]
+    declared = set(CLAUDE.get("userConfig", {}))
+    for cfg in CLAUDE_MCP["mcpServers"].values():
+        assert cfg["command"] == "uv"
+        args = cfg["args"]
+        assert args[0] == "run" and args[-1] in scripts
+        assert args[args.index("--directory") + 1] == "${CLAUDE_PLUGIN_ROOT}"
+        used = {v for s in cfg.get("env", {}).values() for v in USER_CONFIG_RE.findall(s)}
+        assert used <= declared, f"undeclared user_config: {used - declared}"
+
+
+def test_claude_icon_exists():
+    assert (ROOT / CLAUDE["icon"]).is_file()
 
 
 def test_manifest_paths_are_relative_and_exist():

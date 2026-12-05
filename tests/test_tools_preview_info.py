@@ -37,7 +37,7 @@ def digest(folder: Path) -> dict[str, str]:
 def test_preview_tool_notes(drawings, project):
     server.open_drawing(str(project))
     text, image = server.preview(width_px=400)
-    assert image.path == server._path.with_suffix(".png")
+    assert image.data.startswith(b"\x89PNG")
     assert "Preview of model space" in text and "on frozen/off layers skipped" in text
     assert "(5:1)" in text  # 115 x 24 inches
     assert "3 layout tab(s): PL-00 (1 viewport), PL-01 (1 viewport), PL-02 (1 viewport)" in text
@@ -120,3 +120,16 @@ def test_dwg_round_trip_keeps_layouts_colours_and_links(drawings, project):
     assert "Xrefs (1 found" in msg and "BASE:" in msg
     text, _ = server.preview(width_px=400, layout="PL-00")
     assert "layout 'PL-00'" in text
+
+
+def test_preview_errors_reach_the_client(drawings, project):
+    import anyio
+
+    async def call(args):
+        server.open_drawing(str(project))
+        return await server.mcp.call_tool("preview", args)
+
+    for args, message in (({"layout": "PL-09"}, "Layouts: PL-00, PL-01, PL-02"),
+                          ({"window": [5, 0, 1, 1]}, "xmin < xmax")):
+        with pytest.raises(Exception, match=message):
+            anyio.run(call, args)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 import autocad_mcp as server
+from mcp.server.mcpserver.exceptions import ToolError
 
 
 @pytest.fixture
@@ -47,8 +48,24 @@ def test_new_drawing_preview_and_list_are_case_insensitive(drawings):
     listed = server.list_drawings()
     assert listed == sorted([str(drawings / "Plan_ Level 1.dxf"),
                              str(drawings / "sub" / "FROM_WINDOWS.DXF")])
-    server.preview(width_px=300)
-    assert (drawings / "Plan_ Level 1.png").stat().st_size > 0
+    text, image = server.preview(width_px=300)
+    assert image.data.startswith(b"\x89PNG") and "Preview of model space" in text
+    assert not list(drawings.rglob("*.png"))  # rendered in memory
+
+
+@pytest.mark.parametrize("width", [199, 4001])
+def test_preview_width_is_limited(drawings, width):
+    server.new_drawing("a")
+    with pytest.raises(ToolError, match="between 200 and 4000"):
+        server.preview(width_px=width)
+
+
+def test_unknown_units_and_colors_are_tool_errors(drawings):
+    with pytest.raises(ToolError, match="Unknown units 'yards'"):
+        server.new_drawing("a", units="yards")
+    server.new_drawing("a")
+    with pytest.raises(ToolError, match="Unknown color 'purple'"):
+        server.add_layer("X", color="purple")
 
 
 def test_locked_file_gives_clear_error(drawings, monkeypatch):
@@ -57,7 +74,7 @@ def test_locked_file_gives_clear_error(drawings, monkeypatch):
     def locked(path):
         raise PermissionError(13, "Permission denied", str(path))
     monkeypatch.setattr(server._doc, "saveas", locked)
-    with pytest.raises(ValueError, match="probably open in AutoCAD"):
+    with pytest.raises(ToolError, match="probably open in AutoCAD"):
         server.add_entities([{"type": "line", "start": [0, 0], "end": [1, 1]}])
 
 

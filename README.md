@@ -1,10 +1,14 @@
-# AutoCAD MCP (Windows and macOS)
+# AutoCAD MCP / DXF Drafter (Windows and macOS)
 
 An MCP server that lets an AI assistant (Cursor, Claude Code, Claude Desktop, Grok, or any MCP
 client) draw in **AutoCAD on Windows or Mac**. The assistant builds and edits DXF drawings with
 [ezdxf](https://ezdxf.mozman.at/), renders PNG previews so it can check its own work, and opens
 the result in AutoCAD. With the free ODA File Converter installed it also opens **DWG** files and
 saves new DWG revisions (see [DWG files](#dwg-files)).
+
+It runs locally. No cloud service and no API keys are needed. The same repository is a **Cursor
+plugin** (`autocad-mcp`, [below](#install-in-cursor-plugin)) and a **Claude plugin**
+(`dxf-drafter`, [below](#install-as-a-claude-plugin)); both run the same server.
 
 It runs locally on your computer. No cloud service and no API keys are needed.
 
@@ -23,7 +27,7 @@ It runs locally on your computer. No cloud service and no API keys are needed.
 - **Opening a drawing makes a working copy.** `open_drawing` on a DXF or DWG reads the file and
   edits a new working DXF in the drawings folder, e.g. `P:/Projects/1234/E-101.dxf` becomes
   `~/AutoCAD-Claude/E-101.dxf` (or `E-101 (2).dxf` if that name is taken). The original is never
-  written, not even by `preview` (the PNG goes next to the working copy). `drawing_info` shows it
+  written; previews are rendered in memory and never saved. `drawing_info` shows it
   as `Source DXF: ... (read-only)` or `Source DWG: ...`.
 - **The server's own files are edited in place.** A DXF the server wrote (with `new_drawing`,
   `save_as` or as a working copy) is marked with a custom drawing property `autocad-mcp`
@@ -57,7 +61,7 @@ It runs locally on your computer. No cloud service and no API keys are needed.
 The repo is a Cursor plugin: it bundles the MCP server (`mcp.json`) and a
 `cad-drawing-revision` skill that walks the assistant through revising a drawing safely.
 
-**Before installing**, install [uv](https://docs.astral.sh/uv/) (step 1 of [Install](#install)
+**Before installing**, install [uv](https://docs.astral.sh/uv/) (step 1 of [Install manually](#install-manually)
 below); the plugin runs the server with `uv`. For DWG files, also install the
 [ODA File Converter](#install-the-oda-file-converter).
 
@@ -112,7 +116,35 @@ To override them on one machine, set user environment variables
 If a setting isn't picked up, use the manual Cursor setup below with an `env` block instead of
 the plugin.
 
-## Install
+## Install as a Claude plugin
+
+The repo is also a Claude plugin, **dxf-drafter** (`.claude-plugin/plugin.json` and `.mcp.json`).
+It bundles the same MCP server and both skills: `cad-drafting` (a drawing workflow) and
+`cad-drawing-revision` (revising an existing drawing safely).
+
+1. Install [uv](https://docs.astral.sh/uv/) so the `uv` command is on your PATH (step 1 of
+   [Install manually](#install-manually): `curl -LsSf https://astral.sh/uv/install.sh | sh` or
+   `brew install uv` on macOS, `winget install --id=astral-sh.uv -e` on Windows). For DWG files,
+   also install the [ODA File Converter](#install-the-oda-file-converter).
+2. Add the plugin, either from the Claude plugin directory once it is listed, or in
+   Claude Code right now:
+
+   ```
+   /plugin install dxf-drafter --marketplace kirpajeet12/autocad-mcp
+   ```
+3. When asked, set the drawings folder and the AutoCAD to use. The defaults are
+   `~/AutoCAD-Claude` and `AutoCAD 2027`. On macOS give the app name (for example
+   `AutoCAD 2026`); on Windows give a folder name under `Program Files\Autodesk` or the full
+   path of `acad.exe`, or keep the default to use the newest installed AutoCAD (see
+   [`AUTOCAD_APP`](#autocad_app)).
+
+The plugin starts the server with
+`uv run --frozen --directory ${CLAUDE_PLUGIN_ROOT} autocad-mcp`. On first start, uv
+downloads the Python dependencies pinned in `uv.lock` (ezdxf, matplotlib, mcp) from PyPI.
+The server shows up as `dxf-drafter`; remove any manual `autocad` entry so you don't run two
+copies.
+
+## Install manually
 
 ### Windows (PowerShell)
 
@@ -313,7 +345,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 
 | Tool | What it does |
 | --- | --- |
-| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless. Never overwrites |
+| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless. Never overwrites: an existing name gets ` (2)`, ` (3)`... |
 | `open_drawing(path)` | Open a DXF or DWG as a working DXF copy (the original is never changed; see [above](#your-original-files-are-never-changed)) |
 | `list_drawings()` | List DXF and DWG files in the drawings folder |
 | `drawing_info()` | Path, units, layers (ACI or true colour, off/frozen), model-space entity counts and extents, layout tabs (entities and viewports), text styles and whether their fonts are on this computer, linked images and xrefs (found/missing), proxy objects |
@@ -325,7 +357,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `set_entity_props(handles, ...)` | Change layer, color or other properties |
 | `create_block(name, entities, base_point)` | Define a reusable block |
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
-| `preview(width_px=1600, dark=False, layout=None, window=None)` | Render model space, a layout tab or a zoomed window to a PNG and return it (see [below](#previews-of-sheet-sets-and-large-drawings)) |
+| `preview(width_px=1600, dark=False, layout=None, window=None)` | Render model space, a layout tab or a zoomed window to a PNG (200 to 4000 px wide) and return it; nothing is written to disk (see [below](#previews-of-sheet-sets-and-large-drawings)) |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
 | `save_as(name)` | Save as a new DXF and make that the current file; never overwrites (a `.dwg` name works like `save_as_dwg`) |
 | `save_as_dwg(name, version=None)` | Write the drawing as a new DWG file; never overwrites (see below) |
@@ -403,7 +435,7 @@ preview         {}
 open_in_autocad {}
 ```
 
-The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
+The file is saved as `~/AutoCAD-Claude/room.dxf`.
 
 ## DWG files
 
@@ -529,7 +561,7 @@ revision in AutoCAD to check how it looks.
 uv sync
 uv run pytest                          # unit tests (AutoCAD and OS calls are mocked)
 uv run python scripts/smoke_stdio.py   # start the server over stdio and call its tools
-uv run python scripts/smoke_plugin.py  # launch it from a copied plugin folder like Cursor does
+uv run python scripts/smoke_plugin.py  # launch the Cursor and Claude plugins from copied folders
 uv run python scripts/bench_preview.py # time preview on a generated 100k-entity sheet set
 ```
 
@@ -538,28 +570,63 @@ by side in model space with one layout and viewport each, wipeouts and masks ove
 by pixel colour), images under `images/` relative to the drawing, a missing font, and found and
 missing xrefs.
 
-`tests/test_plugin.py` checks the plugin manifest, `mcp.json`, logo and skills against the Cursor
-plugin rules.
+`tests/test_plugin.py` checks the Cursor plugin manifest, `mcp.json`, logo and skills against the
+Cursor plugin rules, and that the Claude plugin's `.mcp.json` launches the same server, both
+manifests and `pyproject.toml` have one version, and the license fields match `LICENSE`.
 
 The real DWG round-trip test runs only when the ODA File Converter is installed and is skipped
 otherwise. CI runs everything on Ubuntu, Windows and macOS (`.github/workflows/ci.yml`); the `dwg`
 job downloads and installs the ODA File Converter on each runner (set the repository variable
 `SKIP_ODA_CI=true` to turn it off).
 
-## Publishing to the Cursor Marketplace
+## Publishing the plugins
 
 For the repository owner:
 
 1. Merge the work into the default branch (`master`) of the public repo
    <https://github.com/kirpajeet12/autocad-mcp>.
-2. Choose a license: add a `LICENSE` file and a matching `"license"` field (for example `"MIT"`)
-   to `.cursor-plugin/plugin.json`. Without a license, others have no right to use the code.
-3. Run `uv run pytest` and test the plugin locally on Windows and macOS (see
-   [Test it locally](#test-it-locally-before-it-is-listed)).
-4. Submit the repository URL at <https://cursor.com/marketplace/publish>. The Cursor team reviews
-   submissions.
-5. For updates, raise `version` in both `pyproject.toml` and `.cursor-plugin/plugin.json` (a test
-   checks they match) and push to the default branch.
+2. Run `uv run pytest` and test the plugins locally on Windows and macOS (see
+   [Test it locally](#test-it-locally-before-it-is-listed) and
+   [Install as a Claude plugin](#install-as-a-claude-plugin)).
+3. Cursor: submit the repository URL at <https://cursor.com/marketplace/publish>. The Cursor team
+   reviews submissions. Claude: submit `dxf-drafter` to the Claude plugin directory.
+4. For updates, raise `version` in `pyproject.toml`, `.cursor-plugin/plugin.json` and
+   `.claude-plugin/plugin.json` (a test checks they match) and push to the default branch.
+
+## What it runs and accesses
+
+- **Files:** reads DXF and DWG files you open (never writing them), and the images, underlays
+  and xrefs they link to (to check they exist and to draw images in previews). Writes only new
+  files: working copies and the drawings you create or save, in the drawings folder or at a path
+  you give `new_drawing`, `save_as` or `save_as_dwg`. It creates the drawings folder if missing.
+  It looks up font file names in the system and AutoCAD font folders for `drawing_info`.
+- **Programs:** `open_in_autocad` runs `pgrep` and `open -a "<AutoCAD app>"` on macOS, or
+  `tasklist` and `acad.exe` (or the program Windows uses for `.dxf` files) on Windows. DWG tools
+  run the ODA File Converter on temporary copies (with Xvfb on Linux). Nothing else is launched.
+- **Network:** the server makes no network requests. Only `uv` contacts PyPI to install the
+  pinned dependencies (and downloads Python 3.12 if it isn't installed).
+
+Tools carry MCP annotations: read-only tools (`list_drawings`, `drawing_info`, `list_entities`,
+`preview`) are marked `readOnlyHint`, and tools that change or remove existing content in the
+working drawing (`delete_entities`, `transform_entities`, `set_entity_props`) are marked
+`destructiveHint`. `new_drawing`, `open_drawing`, `save_as` and `save_as_dwg` only ever write
+new files, so they are not destructive.
+
+## Privacy Policy
+
+The server runs only on your computer. It collects no personal data, analytics or telemetry, has
+no accounts, and sends nothing to the author or any third party. Drawings stay in your drawings
+folder until you delete them. Tool results, including preview images, go to your AI client as
+part of your conversation. Full policy: [PRIVACY.md](PRIVACY.md).
+
+## Support
+
+Report bugs and ask questions at https://github.com/kirpajeet12/autocad-mcp/issues.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The ODA File Converter is not part of this project and has its own
+terms (see [DWG files](#dwg-files)).
 
 ## Trademarks
 

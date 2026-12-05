@@ -1,11 +1,12 @@
 ---
 name: cad-drawing-revision
-description: Safely revise an existing DXF or DWG drawing with the autocad MCP tools - open a working copy, check units and layers, edit, preview, and save a new revision without overwriting anything. Use when asked to change, mark up, extend or fix an existing CAD drawing, or to create a drawing that must follow an existing one.
+description: Safely revise an existing DXF or DWG drawing with the AutoCAD MCP tools - open a working copy, check units and layers, edit, preview, and save a new revision without overwriting anything. Use when asked to change, mark up, extend or fix an existing CAD drawing, or to create a drawing that must follow an existing one.
 ---
 
 # CAD drawing revision
 
-Use the `autocad` MCP server tools. The server keeps one drawing open at a time and auto-saves
+Use the AutoCAD drawing tools (MCP server `autocad` in the Cursor plugin, `dxf-drafter` in the
+Claude plugin). The server keeps one drawing open at a time and auto-saves
 the working DXF after every edit.
 
 ## 1. Open a working copy, never the original

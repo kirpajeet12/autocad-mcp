@@ -35,11 +35,11 @@ jobs:
         run: uv run python scripts/smoke_stdio.py
         timeout-minutes: 5
 
-      - name: Cursor plugin launch test (copied plugin folder, mcp.json as Cursor runs it)
+      - name: Cursor and Claude plugin launch test (copied plugin folders, mcp.json and .mcp.json as the clients run them)
         run: uv run python scripts/smoke_plugin.py
         timeout-minutes: 15
 
-      - name: Cursor plugin first install (empty uv cache, all packages downloaded)
+      - name: Cursor and Claude plugin first install (empty uv cache, all packages downloaded)
         run: uv run python scripts/smoke_plugin.py
         env:
           UV_CACHE_DIR: ${{ runner.temp }}/cold-uv-cache
