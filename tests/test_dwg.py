@@ -3,6 +3,8 @@ optional real round-trip that runs only when the ODA File Converter is installed
 
 from __future__ import annotations
 
+import os
+
 import ezdxf
 import pytest
 
@@ -327,7 +329,10 @@ def _oda_skip_reason() -> str | None:
     return None
 
 
-real_oda = pytest.mark.skipif(_oda_skip_reason() is not None, reason=str(_oda_skip_reason()))
+_ODA_SKIP = _oda_skip_reason()
+# CI jobs that install the converter set REQUIRE_ODA=1 so a broken install fails instead of skipping.
+real_oda = pytest.mark.skipif(_ODA_SKIP is not None and not os.environ.get("REQUIRE_ODA"),
+                              reason=str(_ODA_SKIP))
 
 
 @pytest.fixture
@@ -337,6 +342,8 @@ def real_option(monkeypatch):
 
 @real_oda
 def test_real_round_trip(drawings, real_option):
+    if _ODA_SKIP:
+        pytest.fail(_ODA_SKIP)
     server.new_drawing("roundtrip")
     server.add_entities([
         {"type": "line", "start": [0, 0], "end": [1234.5, 678.25]},
