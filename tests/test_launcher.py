@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -94,7 +94,7 @@ class Fake:
 
 def test_mac_cold_start_launches_app_waits_then_opens_file():
     f = Fake("darwin")
-    msg = f.open(path=Path("/Users/eng/AutoCAD-Claude/room.dxf"))
+    msg = f.open(path=PurePosixPath("/Users/eng/AutoCAD-Claude/room.dxf"))
     assert f.runs == [
         ["pgrep", "-f", "AutoCAD 2027.app/Contents/MacOS"],
         ["open", "-a", "AutoCAD 2027"],
@@ -106,7 +106,7 @@ def test_mac_cold_start_launches_app_waits_then_opens_file():
 
 def test_mac_already_running_opens_file_without_waiting():
     f = Fake("darwin", mac_running=True)
-    f.open(app="AutoCAD 2026", path=Path("/tmp/a.dxf"))
+    f.open(app="AutoCAD 2026", path=PurePosixPath("/tmp/a.dxf"))
     assert f.runs == [["pgrep", "-f", "AutoCAD 2026.app/Contents/MacOS"],
                       ["open", "-a", "AutoCAD 2026", "/tmp/a.dxf"]]
     assert f.sleeps == []
@@ -114,7 +114,7 @@ def test_mac_already_running_opens_file_without_waiting():
 
 def test_mac_app_missing_returns_message_with_path():
     f = Fake("darwin", mac_open_rc=1)
-    msg = f.open(path=Path("/tmp/a.dxf"))
+    msg = f.open(path=PurePosixPath("/tmp/a.dxf"))
     assert "Could not start 'AutoCAD 2027'" in msg and "/tmp/a.dxf" in msg
     assert f.sleeps == []
 
@@ -257,7 +257,7 @@ def test_win_user_strings_are_single_arguments():
 @pytest.mark.parametrize("plat", ["linux", "freebsd14"])
 def test_unsupported_platform_returns_path_without_running_anything(plat):
     f = Fake(plat)
-    msg = f.open(path=Path("/home/eng/AutoCAD-Claude/room.dxf"))
+    msg = f.open(path=PurePosixPath("/home/eng/AutoCAD-Claude/room.dxf"))
     assert "macOS and Windows only" in msg and "/home/eng/AutoCAD-Claude/room.dxf" in msg
     assert f.runs == [] and f.popens == [] and f.started == []
 
