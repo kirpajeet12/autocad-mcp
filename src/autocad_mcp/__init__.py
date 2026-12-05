@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import ezdxf
-from ezdxf import bbox, colors
 from ezdxf.document import Drawing
 from ezdxf.lldxf.const import acad_release
 from mcp.server.mcpserver import Image, MCPServer
 
-from autocad_mcp import dwg, launcher
+from autocad_mcp import dwg, launcher, render, report
 
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
@@ -39,7 +38,8 @@ mcp = MCPServer(
         "drawing's units. Entities are identified by their handle (hex string). "
         "open_drawing reads a DXF or DWG into a working DXF copy in the drawings folder (the "
         "original is never changed); save_as and save_as_dwg write new files and never "
-        "overwrite."
+        "overwrite. For sheet sets, drawing_info lists the layout tabs: preview one with "
+        "preview(layout=...), or zoom with preview(window=[xmin, ymin, xmax, ymax])."
     ),
 )
 
@@ -81,8 +81,11 @@ def _save(edit: bool = True) -> None:
         if not _doc.header.custom_vars.has_tag(_MARKER):
             _doc.header.custom_vars.append(_MARKER, _MARKER_VALUE)
         from ezdxf import zoom
-        if len(_doc.modelspace()):
-            zoom.extents(_doc.modelspace(), factor=1.1)  # AutoCAD opens framed on the drawing
+        ext = render.model_extents(_doc)
+        if ext is not None:  # AutoCAD opens framed on the drawing
+            x0, y0, x1, y1 = ext
+            zoom.center(_doc.modelspace(), ((x0 + x1) / 2, (y0 + y1) / 2),
+                        (max(x1 - x0, 1e-6) * 1.1, max(y1 - y0, 1e-6) * 1.1))
         try:
             _doc.saveas(_path)
         except PermissionError as exc:  # Windows locks files that another program has open
@@ -278,7 +281,9 @@ def open_drawing(path: str) -> str:
     """Open an existing DXF or DWG file and make it current. The file is read into a new
     working DXF in the drawings folder and is never modified (DWGs are converted with the
     ODA File Converter). Only the server's own working files in the drawings folder are
-    edited in place. Use save_as or save_as_dwg to write new revisions."""
+    edited in place. Use save_as or save_as_dwg to write new revisions. Linked images,
+    underlays and xrefs stored relative to the original are re-pointed to the original files
+    by absolute path; nothing is copied."""
     if _is_dwg(path):
         return _open_dwg(_resolve(path, suffix=".dwg"))
     p = _resolve(path)
@@ -289,6 +294,7 @@ def open_drawing(path: str) -> str:
         _set_current(doc, p)
         return drawing_info()
     _set_current(None, None)
+    report.relink(doc, p.resolve().parent)
     work = _working_copy(p)
     _set_current(doc, work, source=p.resolve(),
                  source_version=acad_release.get(doc.dxfversion, doc.dxfversion))
@@ -305,6 +311,7 @@ def _open_dwg(src: Path) -> str:
     except dwg.DWGUnavailable as exc:
         return str(exc)
     _set_current(None, None)
+    report.relink(doc, src.resolve().parent)
     work = _working_copy(src)
     _set_current(doc, work, source=src.resolve(), source_version=version)
     _save()
@@ -324,25 +331,40 @@ def list_drawings() -> list[str]:
 
 @mcp.tool()
 def drawing_info() -> str:
-    """Summary of the current drawing: path, units, layers, entity counts, extents."""
+    """Summary of the current drawing: path, units, layers with colours and on/off/frozen
+    state, model-space entity counts and extents, layout tabs with entity and viewport
+    counts, text styles and whether their fonts exist on this machine, linked images and
+    xrefs (found or missing), and proxy/unsupported objects."""
     doc = _require()
     msp = doc.modelspace()
     counts: dict[str, int] = {}
     for e in msp:
         counts[e.dxftype()] = counts.get(e.dxftype(), 0) + 1
-    ext = bbox.extents(msp)
+    ext = render.model_extents(doc)
     units = {v: k for k, v in UNITS.items()}.get(doc.header.get("$INSUNITS", 0), "?")
-    layers = [f"{l.dxf.name} (color {l.color})" for l in doc.layers]
-    extents = (f"[{ext.extmin.x:.3f}, {ext.extmin.y:.3f}] to [{ext.extmax.x:.3f}, {ext.extmax.y:.3f}]"
-               if ext.has_data else "empty")
-    info = (f"File: {_path}\nUnits: {units}\nLayers: {', '.join(layers)}\n"
-            f"Entities: {counts or 'none'}\nExtents: {extents}")
+    layers = [report.layer_desc(l) for l in doc.layers]
+    extents = (f"[{ext[0]:.3f}, {ext[1]:.3f}] to [{ext[2]:.3f}, {ext[3]:.3f}]"
+               if ext is not None else "empty")
+    base = _base_dir()
+    info = (f"File: {_path}\nUnits: {units}\nLayers ({len(layers)}): {', '.join(layers)}\n"
+            f"Model space entities: {counts or 'none'}\nModel space extents: {extents}\n"
+            f"{report.layouts_summary(report.layouts(doc))}\n"
+            f"{report.styles_summary(report.text_styles(doc, base))}\n"
+            f"{report.links_summary(report.links(doc, base)) or 'Linked images and xrefs: none'}\n"
+            f"{report.unsupported_summary(report.unsupported(doc))}")
     if _source is not None:
         info += (f"\nSource {_source.suffix.lstrip('.').upper()}: {_source} "
                  f"({_source_version}, read-only)")
     if _last_dwg is not None:
         info += f"\nLast DWG saved: {_last_dwg[0]}"
     return info
+
+
+def _base_dir() -> Path | None:
+    """Folder that relative links in the drawing are resolved against."""
+    if _source is not None:
+        return _source.parent
+    return _path.parent if _path is not None else None
 
 
 @mcp.tool()
@@ -494,27 +516,36 @@ def insert_block(name: str, position: list[float], rotation: float = 0, scale: f
 
 
 @mcp.tool()
-def preview(width_px: int = 1600, dark: bool = False) -> Image:
-    """Render the current drawing to a PNG and return it so you can visually check it."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from ezdxf.addons.drawing import Frontend, RenderContext
-    from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
-    from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
-
+def preview(width_px: int = 1600, dark: bool = False, layout: str | None = None,
+            window: list[float] | None = None) -> list:
+    """Render the current drawing to a PNG and return it so you can visually check it.
+    Default: all of model space. layout: name of a paper-space layout tab (drawing_info
+    lists them) to render the sheet as it plots, including what its viewports show.
+    window: [xmin, ymin, xmax, ymax] to zoom in, in drawing units (paper units with
+    layout). Entities outside the area and on frozen or off layers are skipped."""
     doc = _require()
-    fig = plt.figure(figsize=(width_px / 100, width_px / 100 * 0.7), dpi=100)
-    ax = fig.add_axes([0, 0, 1, 1])
-    cfg = Configuration(
-        background_policy=BackgroundPolicy.BLACK if dark else BackgroundPolicy.WHITE,
-        color_policy=ColorPolicy.COLOR,
-    )
-    Frontend(RenderContext(doc), MatplotlibBackend(ax), config=cfg).draw_layout(doc.modelspace())
     out = _path.with_suffix(".png")
-    fig.savefig(out, dpi=100)
-    plt.close(fig)
-    return Image(path=out)
+    result = render.render(doc, out, layout=layout, window=window, width_px=width_px,
+                           dark=dark, document_dir=_base_dir())
+    x0, y0, x1, y1 = (v + 0.0 for v in result.region)  # + 0.0 turns -0.0 into 0.0
+    lines = [f"Preview of {result.space}, area [{x0:.4g}, {y0:.4g}] to [{x1:.4g}, {y1:.4g}], "
+             f"in {result.seconds:.1f} s: {result.drawn} entities drawn, {result.culled} "
+             f"outside the area and {result.hidden} on frozen/off layers skipped.",
+             *result.notes]
+    tabs = report.layouts(doc)
+    if layout is None and window is None and (len(tabs) >= 2 or result.extreme_aspect):
+        if tabs:
+            lines.append(f"The drawing has {len(tabs)} layout tab(s): " + ", ".join(
+                f"{t.name} ({t.viewports} viewport{'s' if t.viewports != 1 else ''})"
+                for t in tabs) + f". Use preview(layout='{tabs[0].name}') to see a sheet as "
+                f"plotted, or preview(window=[xmin, ymin, xmax, ymax]) to zoom in.")
+        else:
+            lines.append("Use preview(window=[xmin, ymin, xmax, ymax]) to zoom in.")
+    missing = [l for l in report.links(doc, _base_dir()) if l.kind == "image" and not l.found]
+    if missing:
+        lines.append("Missing linked images (drawn as an outline or left out): "
+                     + ", ".join(str(l.path) for l in missing))
+    return ["\n".join(lines), Image(path=out)]
 
 
 @mcp.tool()
@@ -540,7 +571,16 @@ def save_as(name: str) -> str:
     requested = _resolve(name, for_write=True)
     _path = _new_file(requested)
     _save()
-    return f"Saved as {_path}{_not_overwritten(_path, requested)}"
+    return f"Saved as {_path}{_not_overwritten(_path, requested)}{_links_note()}"
+
+
+def _links_note() -> str:
+    """Linked files of the current drawing, for save results."""
+    items = report.links(_require(), _base_dir())
+    if not items:
+        return ""
+    return ("\nLinked files point to the originals by absolute path (not copied):\n"
+            + report.links_summary(items))
 
 
 @mcp.tool()
@@ -574,7 +614,7 @@ def save_as_dwg(name: str, version: str | None = None) -> str:
     msg = f"Saved new DWG {target} ({version}){_not_overwritten(target, requested)}"
     if _source is not None:
         msg += f". Source {_source} was not changed"
-    return msg + f". Working DXF: {_path}"
+    return msg + f". Working DXF: {_path}{_links_note()}"
 
 
 def main() -> None:
