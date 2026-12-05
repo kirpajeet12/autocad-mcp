@@ -28,9 +28,11 @@ from pathlib import Path
 import ezdxf
 from ezdxf import bbox
 from ezdxf.document import Drawing
+from mcp.server.apps import Apps
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, TextContent
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
@@ -48,15 +50,94 @@ MAX_DRAWINGS = int(os.environ.get("DXF_MAX_DRAWINGS") or 5000)
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _lock = threading.Lock()  # serialises read-modify-write within one process
 
+# ---------- Linea view (MCP App) ----------
+# `open_in_linea_view` shows the drawing in Linea, a full 2D CAD editor, right inside the
+# chat (MCP Apps: a ui:// HTML resource the host renders in a sandboxed iframe). The page
+# is Linea's single-file build (linea-mcp-app.html), copied next to this module by
+# deploy/aws/build.sh; it is not kept in this repository. Without it the tool still works
+# and the view says the editor isn't bundled.
+LINEA_VIEW_URI = "ui://dxf-drafter/linea-view-v1.html"
+_LINEA_VIEW_FILE = Path(os.environ.get("LINEA_VIEW_HTML") or Path(__file__).with_name("linea_view.html"))
+_FALLBACK_VIEW = """<!doctype html><meta charset="utf-8"><body style="font:14px system-ui;padding:16px">
+The Linea editor is not bundled with this server build. Use preview for an image of the
+drawing, or export_dxf to download it.</body>"""
+linea_view_available = _LINEA_VIEW_FILE.is_file()
+apps = Apps()
+apps.add_html_resource(
+    LINEA_VIEW_URI,
+    _LINEA_VIEW_FILE.read_text("utf-8") if linea_view_available else _FALLBACK_VIEW,
+    name="linea-view",
+    title="Linea drawing editor",
+    description="Linea 2D CAD editor showing a DXF Drafter drawing, editable in the chat.",
+    prefers_border=True,
+)
+
+mcp_extensions = [apps]
+
+_VIEW_META = {"ui": {"resourceUri": LINEA_VIEW_URI}, "ui/resourceUri": LINEA_VIEW_URI}
+
+
+@apps.tool(resource_uri=LINEA_VIEW_URI, name="open_in_linea_view",
+           meta={"ui/resourceUri": LINEA_VIEW_URI},
+           **_ann("Open in Linea (live editor)", read_only=True))
+def open_in_linea_view(drawing_id: str) -> CallToolResult:
+    """Show a drawing in Linea, a full 2D CAD editor, live inside the chat. The user can
+    pan, zoom, measure, draw and edit there, then press "Save to chat" to write their
+    changes back to the same drawing_id. Use this when the user wants to see, check or
+    edit the drawing themselves."""
+    doc = _load(drawing_id)
+    text = (f"Opened drawing {drawing_id} in the Linea editor in the chat "
+            f"({len(doc.modelspace())} entities). The user can edit it there and press "
+            "Save to chat; read it again with list_entities or preview before changing it.")
+    if not linea_view_available:
+        text += " (This server build has no Linea editor bundled, so the view shows a notice.)"
+    return CallToolResult(content=[TextContent(type="text", text=text)],
+                          structured_content={"drawing_id": drawing_id}, _meta=_VIEW_META)
+
+
+@apps.tool(resource_uri=LINEA_VIEW_URI, visibility=["app"], name="linea_view_get_dxf",
+           **_ann("Load drawing into the Linea view", read_only=True))
+def linea_view_get_dxf(drawing_id: str) -> CallToolResult:
+    """Used by the Linea view: returns the drawing's DXF text."""
+    _check_id(drawing_id)
+    data = _store_impl.read(drawing_id)
+    if data is None:
+        raise ToolError(f"No drawing with id {drawing_id}. It may have expired.")
+    dxf = data.decode("utf-8", errors="replace")
+    return CallToolResult(content=[TextContent(type="text", text=f"DXF for {drawing_id}, {len(data)} bytes")],
+                          structured_content={"drawing_id": drawing_id, "file_name": f"{drawing_id[:8]}.dxf", "dxf": dxf})
+
+
+@apps.tool(resource_uri=LINEA_VIEW_URI, visibility=["app"], name="linea_view_save_dxf",
+           **_ann("Save edits from the Linea view", destructive=True, idempotent=True))
+def linea_view_save_dxf(drawing_id: str, dxf_text: str) -> str:
+    """Used by the Linea view: replaces the drawing with the user's edited DXF."""
+    _check_id(drawing_id)
+    if len(dxf_text.encode("utf-8", errors="replace")) > MAX_IMPORT_BYTES:
+        raise ToolError("The edited drawing is larger than 5 MB, so it was not saved.")
+    try:
+        doc = ezdxf.read(io.StringIO(dxf_text))
+    except ezdxf.DXFError as exc:
+        raise ToolError(f"Could not read the edited drawing: {exc}") from exc
+    with _lock:
+        _load(drawing_id)  # must already exist: the view can't create drawings
+        _store(drawing_id, doc)
+    return f"Saved the user's edits to drawing {drawing_id} ({len(doc.modelspace())} entities)."
+
+
 mcp = MCPServer(
     "dxf-drafter",
+    extensions=mcp_extensions,
     instructions=(
         "Draw 2D CAD drawings (DXF, opens in AutoCAD and other CAD apps). Workflow: "
         "new_drawing (returns a drawing_id) -> add_layer -> add_entities (batch many shapes "
         "in one call) -> preview (look at the PNG to check your work) -> export_dxf (gives "
         "the user a download link). Pass the drawing_id to every tool. Coordinates are in "
         "the drawing's units. Shapes are identified by their handle (hex string). "
-        "Drawings are deleted from the server after a few days."
+        "Drawings are deleted from the server after a few days. To let the user see and "
+        "edit a drawing themselves, call open_in_linea_view: it opens the drawing in the "
+        "Linea editor inside the chat; after they save there, read it again with "
+        "list_entities or preview before changing it."
     ),
 )
 

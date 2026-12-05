@@ -554,8 +554,22 @@ Drawings are deleted after 72 hours.
 
 Tools: `new_drawing`, `import_dxf`, `drawing_info`, `add_layer`, `add_entities`,
 `list_entities`, `delete_entities`, `transform_entities`, `set_entity_props`, `create_block`,
-`insert_block`, `preview`, `export_dxf`. Every tool except `new_drawing` and `import_dxf`
-takes the `drawing_id`.
+`insert_block`, `preview`, `export_dxf`, `open_in_linea_view`. Every tool except `new_drawing`
+and `import_dxf` takes the `drawing_id`.
+
+### Edit live in the chat (Linea view)
+
+`open_in_linea_view` is an [MCP App](https://github.com/modelcontextprotocol/ext-apps): in
+clients that support MCP Apps (Claude on web and desktop), the drawing opens inside the
+chat in Linea, a full 2D CAD editor. You can pan, zoom, measure, draw and edit, then press
+**Save to chat**: the edits are written back to the same `drawing_id` and Claude is told
+what changed. Two helper tools (`linea_view_get_dxf`, `linea_view_save_dxf`) are marked
+app-only, so only the view calls them. Clients without MCP Apps get a text reply instead.
+
+The editor page is Linea's single-file build (`linea-mcp-app.html`), which is not kept in
+this repository. Bundle it at deploy time with `LINEA_VIEW=/path/to/linea-mcp-app.html
+deploy/aws/build.sh`, or point `LINEA_VIEW_HTML` at it when running locally. Without it the
+view shows a short notice.
 
 Run it:
 
@@ -576,6 +590,7 @@ The MCP endpoint is `/mcp`, downloads are served from `/files/<drawing_id>/<name
 | `DXF_DATA_DIR` | `/tmp/dxf-drafter` | Where drawings are stored |
 | `DXF_TTL_HOURS` | `72` | Drawings older than this are deleted |
 | `DXF_MAX_DRAWINGS` | `5000` | Most drawings stored at once |
+| `LINEA_VIEW_HTML` | `linea_view.html` next to `hosted.py` | Linea editor page for `open_in_linea_view` |
 | `DXF_S3_BUCKET` | none | Store drawings in this S3 bucket (under `drawings/`) instead of on disk; expire them with a bucket lifecycle rule |
 
 ### Hosted instance
