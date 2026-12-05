@@ -1,8 +1,8 @@
 {
   "name": "dxf-drafter",
-  "displayName": "DXF Drafter for AutoCAD on Mac",
-  "version": "0.2.0",
-  "description": "Draw and edit 2D CAD drawings (DXF) from Claude, check them with PNG previews, and open them in AutoCAD for Mac. Runs locally; no cloud service or API keys.",
+  "displayName": "DXF Drafter for AutoCAD (Windows and Mac)",
+  "version": "0.3.0",
+  "description": "Draw and edit 2D drawings and 3D models (DXF/DWG) from Claude, check them with plan and shaded 3D previews, and open them in AutoCAD on Windows or Mac. Runs locally; no cloud service or API keys.",
   "author": {
     "name": "Kirpajeet Singh Gill",
     "url": "https://github.com/kirpajeet12"
@@ -13,9 +13,12 @@
   "keywords": [
     "cad",
     "dxf",
+    "dwg",
     "autocad",
     "drafting",
+    "3d",
     "floor-plan",
+    "windows",
     "macos"
   ],
   "documentationUrl": "https://github.com/kirpajeet12/autocad-mcp#readme",
@@ -31,7 +34,7 @@
     "autocad_app": {
       "type": "string",
       "title": "AutoCAD app name",
-      "description": "Name of the AutoCAD app in /Applications, such as AutoCAD 2026 or AutoCAD 2027",
+      "description": "AutoCAD version, such as AutoCAD 2026 or AutoCAD 2027 (the app name in /Applications on Mac; on Windows the newest installed AutoCAD is used if this one isn't found)",
       "default": "AutoCAD 2027"
     }
   },

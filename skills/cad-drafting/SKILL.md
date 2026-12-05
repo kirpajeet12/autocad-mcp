@@ -1,6 +1,6 @@
 ---
 name: cad-drafting
-description: Use when the user asks to draw, sketch or edit a 2D CAD drawing, floor plan, part outline or DXF file, or to open a drawing in AutoCAD for Mac.
+description: Use when the user asks to draw, sketch or edit a 2D CAD drawing, floor plan, part outline or DXF file, or to open a drawing in AutoCAD on Windows or Mac.
 ---
 
 # CAD drafting with DXF Drafter
@@ -10,8 +10,8 @@ Use the `dxf-drafter` tools to build the drawing, check it, then hand it to Auto
 ## Workflow
 
 1. Start a file with `new_drawing` (pick units that match the request, usually `mm`), or
-   `open_drawing` to edit an existing DXF. `new_drawing` refuses to replace an existing
-   file unless the user asked for that, in which case pass `overwrite: true`.
+   `open_drawing` to edit an existing DXF or DWG (it edits a working copy and never
+   changes the original). `new_drawing` never overwrites: an existing name gets ` (2)`.
 2. Create layers first with `add_layer`, one per kind of geometry, for example `WALLS`,
    `DOORS`, `DIMS`, `TEXT`. Give walls a heavier lineweight (50) than dimensions.
 3. Add geometry in as few `add_entities` calls as possible. Batch every shape of a step
@@ -23,7 +23,8 @@ Use the `dxf-drafter` tools to build the drawing, check it, then hand it to Auto
    `list_entities`, `transform_entities`, `set_entity_props` or `delete_entities`, then
    preview again.
 6. When the drawing looks right, call `open_in_autocad` if the user wants it in AutoCAD.
-   Tell the user the file path.
+   Tell the user the file path. If they need a DWG, call `save_as_dwg`.
+7. For 3D models (solids, extrusions, massing), follow the `cad-3d-modeling` skill.
 
 ## Drafting conventions
 

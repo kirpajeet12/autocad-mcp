@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "autocad": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--directory", "${CURSOR_PLUGIN_ROOT}", "autocad-mcp"]
+    }
+  }
+}

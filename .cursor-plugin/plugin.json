@@ -1,0 +1,12 @@
+{
+  "name": "autocad-mcp",
+  "version": "0.3.0",
+  "description": "Create and edit DXF and DWG drawings with AI: add layers, shapes, dimensions and blocks, preview the result as an image, save new DWG revisions, and open them in AutoCAD on Windows or macOS. Runs locally with uv.",
+  "author": {
+    "name": "Kirpajeet Singh Gill"
+  },
+  "homepage": "https://github.com/kirpajeet12/autocad-mcp#readme",
+  "repository": "https://github.com/kirpajeet12/autocad-mcp",
+  "keywords": ["autocad", "cad", "dxf", "dwg", "drawing", "ezdxf", "engineering", "mcp", "windows", "macos"],
+  "logo": "assets/logo.svg"
+}

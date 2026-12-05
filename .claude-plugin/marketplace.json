@@ -9,7 +9,7 @@
     {
       "name": "dxf-drafter",
       "source": "./",
-      "description": "Draw and edit DXF drawings from Claude and open them in AutoCAD for Mac."
+      "description": "Draw 2D drawings and 3D models (DXF/DWG) from Claude and open them in AutoCAD on Windows or Mac."
     }
   ]
 }
