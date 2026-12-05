@@ -1,0 +1,45 @@
+{
+  "name": "dxf-drafter",
+  "displayName": "DXF Drafter for AutoCAD on Mac",
+  "version": "0.2.0",
+  "description": "Draw and edit 2D CAD drawings (DXF) from Claude, check them with PNG previews, and open them in AutoCAD for Mac. Runs locally; no cloud service or API keys.",
+  "author": {
+    "name": "Kirpajeet Singh Gill",
+    "url": "https://github.com/kirpajeet12"
+  },
+  "homepage": "https://github.com/kirpajeet12/autocad-mcp#readme",
+  "repository": "https://github.com/kirpajeet12/autocad-mcp",
+  "license": "MIT",
+  "keywords": [
+    "cad",
+    "dxf",
+    "autocad",
+    "drafting",
+    "floor-plan",
+    "macos"
+  ],
+  "documentationUrl": "https://github.com/kirpajeet12/autocad-mcp#readme",
+  "supportUrl": "https://github.com/kirpajeet12/autocad-mcp/issues",
+  "privacyPolicyUrl": "https://github.com/kirpajeet12/autocad-mcp/blob/master/PRIVACY.md",
+  "userConfig": {
+    "drawings_dir": {
+      "type": "string",
+      "title": "Drawings folder",
+      "description": "Folder where drawings are saved and listed",
+      "default": "~/AutoCAD-Claude"
+    },
+    "autocad_app": {
+      "type": "string",
+      "title": "AutoCAD app name",
+      "description": "Name of the AutoCAD app in /Applications, such as AutoCAD 2026 or AutoCAD 2027",
+      "default": "AutoCAD 2027"
+    }
+  },
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": [
+      "pypi.org",
+      "files.pythonhosted.org"
+    ]
+  }
+}

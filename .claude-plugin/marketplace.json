@@ -1,0 +1,15 @@
+{
+  "name": "kirpajeet-cad",
+  "description": "CAD drafting plugins for Claude by Kirpajeet Singh Gill",
+  "owner": {
+    "name": "Kirpajeet Singh Gill",
+    "url": "https://github.com/kirpajeet12"
+  },
+  "plugins": [
+    {
+      "name": "dxf-drafter",
+      "source": "./",
+      "description": "Draw and edit DXF drawings from Claude and open them in AutoCAD for Mac."
+    }
+  ]
+}

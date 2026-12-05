@@ -16,12 +16,14 @@ import ezdxf
 from ezdxf import bbox, colors
 from ezdxf.document import Drawing
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
 
-DRAWINGS_DIR = Path(os.environ.get("AUTOCAD_MCP_DIR", Path.home() / "AutoCAD-Claude"))
-AUTOCAD_APP = os.environ.get("AUTOCAD_APP", "AutoCAD 2027")
+DRAWINGS_DIR = Path(os.environ.get("AUTOCAD_MCP_DIR") or "~/AutoCAD-Claude").expanduser()
+AUTOCAD_APP = os.environ.get("AUTOCAD_APP") or "AutoCAD 2027"
 UNITS = {"unitless": 0, "in": 1, "ft": 2, "mm": 4, "cm": 5, "m": 6}
 
 mcp = MCPServer(
@@ -34,6 +36,21 @@ mcp = MCPServer(
     ),
 )
 
+def _ann(title: str, *, read_only: bool = False, destructive: bool = False,
+         idempotent: bool = False) -> dict:
+    """Tool title plus annotations. Every tool works on local files only (closed world)."""
+    return {
+        "title": title,
+        "annotations": ToolAnnotations(
+            title=title,
+            read_only_hint=read_only,
+            destructive_hint=None if read_only else destructive,
+            idempotent_hint=idempotent,
+            open_world_hint=False,
+        ),
+    }
+
+
 _doc: Drawing | None = None
 _path: Path | None = None
 
@@ -42,7 +59,7 @@ _path: Path | None = None
 
 def _require() -> Drawing:
     if _doc is None:
-        raise ValueError("No drawing is open. Call new_drawing or open_drawing first.")
+        raise ToolError("No drawing is open. Call new_drawing or open_drawing first.")
     return _doc
 
 
@@ -61,6 +78,26 @@ def _resolve(name_or_path: str) -> Path:
     if p.suffix.lower() != ".dxf":
         p = p.with_suffix(".dxf")
     return p
+
+
+def _entities(handles: list[str]) -> tuple[list, list[str]]:
+    """Model-space entities for these handles, plus the handles that weren't found."""
+    msp = _require().modelspace()
+    found, missing = [], []
+    for h in handles:
+        e = _doc.entitydb.get(str(h).upper())
+        if e is not None and e.is_alive and e in msp:
+            found.append(e)
+        else:
+            missing.append(h)
+    if not found:
+        raise ToolError(f"No shapes found in model space for handles {missing}. "
+                        "Use list_entities to see valid handles.")
+    return found, missing
+
+
+def _missing_note(missing: list[str]) -> str:
+    return f" Not found: {missing}" if missing else ""
 
 
 def _attribs(spec: dict) -> dict:
@@ -139,7 +176,7 @@ def _add_one(msp, spec: dict):
         return h
     if t == "point":
         return msp.add_point(_xy(spec["position"]), dxfattribs=a)
-    raise ValueError(f"Unknown entity type '{t}'")
+    raise ToolError(f"Unknown entity type '{t}'")
 
 
 def _describe(e) -> dict:
@@ -167,42 +204,52 @@ def _describe(e) -> dict:
 
 # ---------- tools ----------
 
-@mcp.tool()
-def new_drawing(name: str, units: str = "mm") -> str:
+@mcp.tool(**_ann("New drawing", destructive=True))
+def new_drawing(name: str, units: str = "mm", overwrite: bool = False) -> str:
     """Create a new empty drawing (DXF, AutoCAD 2018 format) and make it current.
     name: file name or path (saved under ~/AutoCAD-Claude by default).
-    units: mm, cm, m, in, ft, or unitless."""
+    units: mm, cm, m, in, ft, or unitless.
+    overwrite: replace an existing file with the same name (default False)."""
     global _doc, _path
+    if units not in UNITS:
+        raise ToolError(f"Unknown units '{units}'. Use one of: {', '.join(UNITS)}")
     path = _resolve(name)
+    if path.exists() and not overwrite:
+        raise ToolError(f"{path} already exists. Use open_drawing to edit it, "
+                         "or pass overwrite=true to replace it.")
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = ezdxf.new("R2018", setup=True)
-    doc.header["$INSUNITS"] = UNITS.get(units, 4)
+    doc.header["$INSUNITS"] = UNITS[units]
     doc.header["$MEASUREMENT"] = 0 if units in ("in", "ft") else 1
     _doc, _path = doc, path
     _save()
     return f"Created {path} ({units})"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Open drawing", read_only=True))
 def open_drawing(path: str) -> str:
     """Open an existing DXF file and make it current. (For DWG files, use
     File > Save As > DXF in AutoCAD first.)"""
     global _doc, _path
     p = _resolve(path)
     if not p.exists():
-        raise ValueError(f"File not found: {p}")
-    _doc, _path = ezdxf.readfile(p), p
+        raise ToolError(f"File not found: {p}")
+    try:
+        doc = ezdxf.readfile(p)
+    except (OSError, ezdxf.DXFError) as exc:
+        raise ToolError(f"Could not read {p} as DXF: {exc}") from exc
+    _doc, _path = doc, p
     return drawing_info()
 
 
-@mcp.tool()
+@mcp.tool(**_ann("List drawings", read_only=True))
 def list_drawings() -> list[str]:
     """List DXF files in the drawings folder (~/AutoCAD-Claude)."""
     DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
     return sorted(str(p) for p in DRAWINGS_DIR.rglob("*.dxf"))
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Drawing info", read_only=True))
 def drawing_info() -> str:
     """Summary of the current drawing: path, units, layers, entity counts, extents."""
     doc = _require()
@@ -219,7 +266,7 @@ def drawing_info() -> str:
             f"Entities: {counts or 'none'}\nExtents: {extents}")
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Add or update layer", idempotent=True))
 def add_layer(name: str, color: int | str = 7, linetype: str = "Continuous",
               lineweight: int = -3) -> str:
     """Create or update a layer. color: ACI number (1 red, 2 yellow, 3 green, 4 cyan,
@@ -237,7 +284,7 @@ def add_layer(name: str, color: int | str = 7, linetype: str = "Continuous",
     return f"Layer '{name}' ready"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Add shapes"))
 def add_entities(entities: list[dict]) -> str:
     """Add many entities in one call. Each item is a dict with "type" plus fields:
     - line: start [x,y], end [x,y]
@@ -266,7 +313,7 @@ def add_entities(entities: list[dict]) -> str:
     return out + (f"\nErrors: {errors}" if errors else "")
 
 
-@mcp.tool()
+@mcp.tool(**_ann("List shapes", read_only=True))
 def list_entities(layer: str | None = None, entity_type: str | None = None,
                   limit: int = 200) -> list[dict]:
     """List entities in model space with their geometry. Filter by layer and/or type
@@ -283,21 +330,18 @@ def list_entities(layer: str | None = None, entity_type: str | None = None,
     return out
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Delete shapes", destructive=True, idempotent=True))
 def delete_entities(handles: list[str]) -> str:
     """Delete entities by handle."""
-    doc = _require()
-    n = 0
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is not None and e.is_alive:
-            doc.modelspace().delete_entity(e)
-            n += 1
+    found, missing = _entities(handles)
+    msp = _doc.modelspace()
+    for e in found:
+        msp.delete_entity(e)
     _save()
-    return f"Deleted {n} of {len(handles)}"
+    return f"Deleted {len(found)} of {len(handles)}." + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Move, rotate, scale or copy shapes", destructive=True))
 def transform_entities(handles: list[str], dx: float = 0, dy: float = 0,
                        rotate_deg: float = 0, scale: float = 1,
                        base: list[float] | None = None, copy: bool = False) -> str:
@@ -309,29 +353,24 @@ def transform_entities(handles: list[str], dx: float = 0, dy: float = 0,
     bx, by = (base or [0, 0])[:2]
     m = (Matrix44.translate(-bx, -by, 0) @ Matrix44.scale(scale) @
          Matrix44.z_rotate(math.radians(rotate_deg)) @ Matrix44.translate(bx + dx, by + dy, 0))
+    found, missing = _entities(handles)
     result = []
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is None:
-            continue
+    for e in found:
         if copy:
             e = e.copy()
             msp.add_entity(e)
         e.transform(m)
         result.append(e.dxf.handle)
     _save()
-    return f"Transformed: {result}"
+    return f"Transformed: {result}" + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Change shape properties", destructive=True, idempotent=True))
 def set_entity_props(handles: list[str], layer: str | None = None,
                      color: int | str | None = None, text: str | None = None) -> str:
     """Change layer, color, or text content of entities."""
-    doc = _require()
-    for h in handles:
-        e = doc.entitydb.get(h)
-        if e is None:
-            continue
+    found, missing = _entities(handles)
+    for e in found:
         if layer:
             e.dxf.layer = layer
         if color is not None:
@@ -341,14 +380,16 @@ def set_entity_props(handles: list[str], layer: str | None = None,
         elif text is not None and e.dxftype() == "MTEXT":
             e.text = text
     _save()
-    return f"Updated {len(handles)} entities"
+    return f"Updated {len(found)} entities." + _missing_note(missing)
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Define block"))
 def create_block(name: str, entities: list[dict], base_point: list[float] | None = None) -> str:
     """Define a reusable block (e.g. a door, bolt, symbol) from entity specs (same format
     as add_entities, coordinates relative to base_point). Place it with insert_block."""
     doc = _require()
+    if name in doc.blocks:
+        raise ToolError(f"Block '{name}' already exists. Pick another name or insert it.")
     blk = doc.blocks.new(name=name, base_point=tuple((base_point or [0, 0])[:2]))
     for spec in entities:
         _add_one(blk, spec)
@@ -356,20 +397,25 @@ def create_block(name: str, entities: list[dict], base_point: list[float] | None
     return f"Block '{name}' defined with {len(entities)} entities"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Insert block"))
 def insert_block(name: str, position: list[float], rotation: float = 0, scale: float = 1,
                  layer: str = "0") -> str:
     """Insert a block reference."""
-    msp = _require().modelspace()
+    doc = _require()
+    if name not in doc.blocks:
+        raise ToolError(f"No block named '{name}'. Define it with create_block first.")
+    msp = doc.modelspace()
     ref = msp.add_blockref(name, _xy(position), dxfattribs={
         "rotation": rotation, "xscale": scale, "yscale": scale, "layer": layer})
     _save()
     return f"Inserted '{name}' handle {ref.dxf.handle}"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Preview drawing", read_only=True))
 def preview(width_px: int = 1600, dark: bool = False) -> Image:
-    """Render the current drawing to a PNG and return it so you can visually check it."""
+    """Render the current drawing to a PNG image and return it, so you can check the
+    drawing visually. Nothing is written to disk."""
+    import io
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -377,6 +423,8 @@ def preview(width_px: int = 1600, dark: bool = False) -> Image:
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
     from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 
+    if not 200 <= width_px <= 4000:
+        raise ToolError("width_px must be between 200 and 4000")
     doc = _require()
     fig = plt.figure(figsize=(width_px / 100, width_px / 100 * 0.7), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -385,18 +433,22 @@ def preview(width_px: int = 1600, dark: bool = False) -> Image:
         color_policy=ColorPolicy.COLOR,
     )
     Frontend(RenderContext(doc), MatplotlibBackend(ax), config=cfg).draw_layout(doc.modelspace())
-    out = _path.with_suffix(".png")
-    fig.savefig(out, dpi=100)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=100)
     plt.close(fig)
-    return Image(path=out)
+    return Image(data=buf.getvalue(), format="png")
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Open in AutoCAD"))
 def open_in_autocad() -> str:
     """Save and open the current drawing in AutoCAD for Mac. If it is already open in
     AutoCAD, close it there first (or use REOPEN) to see the latest changes."""
+    import sys
     import time
     _require()
+    if sys.platform != "darwin":
+        raise ToolError("open_in_autocad only works on macOS. The DXF is saved at "
+                        f"{_path}; open it in your CAD app.")
     _save()
     running = subprocess.run(["pgrep", "-f", f"{AUTOCAD_APP}.app/Contents/MacOS"],
                              capture_output=True).returncode == 0
@@ -405,11 +457,11 @@ def open_in_autocad() -> str:
         time.sleep(20)
     r = subprocess.run(["open", "-a", AUTOCAD_APP, str(_path)], capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError(r.stderr.strip() or "Failed to launch AutoCAD")
+        raise ToolError(r.stderr.strip() or "Failed to launch AutoCAD")
     return f"Opened {_path} in {AUTOCAD_APP}"
 
 
-@mcp.tool()
+@mcp.tool(**_ann("Save drawing as", destructive=True))
 def save_as(name: str) -> str:
     """Save the current drawing under a new name/path and make that the current file."""
     global _path

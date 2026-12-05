@@ -1,14 +1,14 @@
 [project]
 name = "autocad-mcp"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "MCP server that lets Claude draw DXF drawings and open them in AutoCAD for Mac"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "ezdxf>=1.4.5",
     "matplotlib>=3.11.2",
-    "mcp[cli]>=2.3.0",
-    "pyvista>=0.49.2",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]
@@ -17,3 +17,7 @@ autocad-mcp = "autocad_mcp:main"
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv]
+# The server drives AutoCAD for Mac, so only resolve for macOS. Keeps uv.lock small.
+environments = ["sys_platform == 'darwin'"]
