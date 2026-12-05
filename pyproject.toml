@@ -13,11 +13,12 @@ dependencies = [
 
 [project.scripts]
 autocad-mcp = "autocad_mcp:main"
+dxf-drafter-hosted = "autocad_mcp.hosted:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-# The server drives AutoCAD for Mac, so only resolve for macOS. Keeps uv.lock small.
-environments = ["sys_platform == 'darwin'"]
+# macOS for the local plugin, Linux for the hosted server. Skipping Windows keeps uv.lock small.
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]

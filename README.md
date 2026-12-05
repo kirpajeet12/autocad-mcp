@@ -182,6 +182,39 @@ The file is saved as `~/AutoCAD-Claude/room.dxf`.
 - The first `open_in_autocad` call starts AutoCAD and waits about 20 seconds before opening the file.
 - One drawing is open at a time per server session.
 
+## Hosted version (remote connector)
+
+`src/autocad_mcp/hosted.py` is a version of the server that runs online over Streamable
+HTTP, so it can be added to Claude (web, desktop or mobile) as a custom connector. It can't
+reach your Mac, so instead of saving to a folder and opening AutoCAD it keeps each drawing on
+the server under a random `drawing_id` and gives you a download link from `export_dxf`.
+Drawings are deleted after 72 hours.
+
+Tools: `new_drawing`, `import_dxf`, `drawing_info`, `add_layer`, `add_entities`,
+`list_entities`, `delete_entities`, `transform_entities`, `set_entity_props`, `create_block`,
+`insert_block`, `preview`, `export_dxf`. Every tool except `new_drawing` and `import_dxf`
+takes the `drawing_id`.
+
+Run it:
+
+```bash
+uv sync
+PUBLIC_URL=https://your-host.example.com uv run dxf-drafter-hosted
+# or
+docker build -t dxf-drafter . && docker run -p 8000:8000 -e PUBLIC_URL=https://your-host.example.com dxf-drafter
+```
+
+The MCP endpoint is `/mcp`, downloads are served from `/files/<drawing_id>/<name>.dxf`, and
+`/health` returns `{"ok": true}`.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PUBLIC_URL` | none | Public https base URL, used in download links |
+| `PORT` | `8000` | Port to listen on |
+| `DXF_DATA_DIR` | `/tmp/dxf-drafter` | Where drawings are stored |
+| `DXF_TTL_HOURS` | `72` | Drawings older than this are deleted |
+| `DXF_MAX_DRAWINGS` | `5000` | Most drawings stored at once |
+
 ## What it runs and accesses
 
 - **Files:** reads and writes `.dxf` files in the drawings folder, or at a path you give
@@ -198,10 +231,11 @@ or remove existing content (`new_drawing`, `delete_entities`, `transform_entitie
 
 ## Privacy Policy
 
-DXF Drafter runs only on your Mac. It collects no personal data, analytics or telemetry, has
+The local plugin runs only on your Mac. It collects no personal data, analytics or telemetry, has
 no accounts, and sends nothing to the author or any third party. Drawings stay in your
 drawings folder until you delete them. Tool results, including preview images, go to your AI
-client as part of your conversation. Full policy: [PRIVACY.md](PRIVACY.md).
+client as part of your conversation. The hosted version stores the drawings you make on its
+server for 72 hours and nothing else. Full policy: [PRIVACY.md](PRIVACY.md).
 
 ## Support
 
