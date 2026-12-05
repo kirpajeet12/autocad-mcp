@@ -1,4 +1,4 @@
-# AutoCAD MCP (macOS)
+# DXF Drafter for AutoCAD on Mac (autocad-mcp)
 
 An MCP server that lets an AI assistant (Claude Code, Claude Desktop, or any MCP client) draw in
 **AutoCAD for Mac**. The assistant builds and edits DXF drawings with [ezdxf](https://ezdxf.mozman.at/),
@@ -23,7 +23,27 @@ It runs locally on your Mac. No cloud service and no API keys are needed.
   drawing and previewing work without it.
 - An MCP client, such as Claude Code or Claude Desktop
 
-## Install
+## Install as a Claude plugin (recommended)
+
+This repository is a Claude plugin. It bundles the MCP server and a `cad-drafting` skill
+that teaches Claude a good drawing workflow.
+
+1. Install [uv](https://docs.astral.sh/uv/) so the `uv` command is on your PATH:
+   `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).
+2. Add the plugin, either from the Claude plugin directory once it is listed, or in
+   Claude Code right now:
+
+   ```
+   /plugin install dxf-drafter --marketplace kirpajeet12/autocad-mcp
+   ```
+3. When asked, set the drawings folder and your AutoCAD app name (for example
+   `AutoCAD 2026`). The defaults are `~/AutoCAD-Claude` and `AutoCAD 2027`.
+
+The plugin starts the server with
+`uv run --frozen --directory ${CLAUDE_PLUGIN_ROOT} autocad-mcp`. On first start, uv
+downloads the Python dependencies pinned in `uv.lock` (ezdxf, matplotlib, mcp) from PyPI.
+
+## Install manually
 
 ```bash
 # 1. Install uv if you don't have it
@@ -92,7 +112,7 @@ Example:
 
 | Tool | What it does |
 | --- | --- |
-| `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless |
+| `new_drawing(name, units="mm", overwrite=False)` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless. Refuses to replace an existing file unless `overwrite` is true |
 | `open_drawing(path)` | Open an existing DXF and make it current |
 | `list_drawings()` | List DXF files in the drawings folder |
 | `drawing_info()` | Path, units, layers, entity counts and extents of the current drawing |
@@ -104,7 +124,7 @@ Example:
 | `set_entity_props(handles, ...)` | Change layer, color or other properties |
 | `create_block(name, entities, base_point)` | Define a reusable block |
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
-| `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
+| `preview(width_px=1600, dark=False)` | Render the drawing to a PNG (200 to 4000 px wide) and return it. Nothing is written to disk |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD for Mac |
 | `save_as(name)` | Save under a new name and make that the current file |
 
@@ -152,7 +172,7 @@ preview         {}
 open_in_autocad {}
 ```
 
-The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
+The file is saved as `~/AutoCAD-Claude/room.dxf`.
 
 ## Limits
 
@@ -161,3 +181,33 @@ The file is saved as `~/AutoCAD-Claude/room.dxf`, with `room.png` next to it.
   open in AutoCAD, close that tab and open it again (or run `REOPEN`) to see the latest changes.
 - The first `open_in_autocad` call starts AutoCAD and waits about 20 seconds before opening the file.
 - One drawing is open at a time per server session.
+
+## What it runs and accesses
+
+- **Files:** reads and writes `.dxf` files in the drawings folder, or at a path you give
+  `open_drawing`, `new_drawing` or `save_as`. It creates the drawings folder if missing.
+- **Programs:** `open_in_autocad` runs macOS `pgrep` to see whether AutoCAD is running and
+  `open -a "<AutoCAD app>"` to open the file. Nothing else is launched.
+- **Network:** the server makes no network requests. Only `uv` contacts PyPI to install the
+  pinned dependencies.
+
+Tools are annotated for Claude: read-only tools (`list_drawings`, `drawing_info`,
+`list_entities`, `open_drawing`, `preview`) are marked `readOnlyHint`, and tools that change
+or remove existing content (`new_drawing`, `delete_entities`, `transform_entities`,
+`set_entity_props`, `save_as`) are marked `destructiveHint`.
+
+## Privacy Policy
+
+DXF Drafter runs only on your Mac. It collects no personal data, analytics or telemetry, has
+no accounts, and sends nothing to the author or any third party. Drawings stay in your
+drawings folder until you delete them. Tool results, including preview images, go to your AI
+client as part of your conversation. Full policy: [PRIVACY.md](PRIVACY.md).
+
+## Support
+
+Report bugs and ask questions at https://github.com/kirpajeet12/autocad-mcp/issues.
+
+## License
+
+MIT. See [LICENSE](LICENSE). AutoCAD is a trademark of Autodesk, Inc. This project is not
+affiliated with or endorsed by Autodesk.
