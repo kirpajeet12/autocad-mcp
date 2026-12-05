@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
-from pathlib import Path, PureWindowsPath
+from pathlib import PurePosixPath as Path, PureWindowsPath
 
 from autocad_mcp import launcher
 from autocad_mcp.launcher import System
