@@ -101,7 +101,7 @@ jobs:
         run: uv sync --locked
 
       - name: DWG tests with the real converter
-        run: uv run pytest -v -rs tests/test_dwg.py
+        run: uv run pytest -v -rs tests/test_dwg.py tests/test_tools_preview_info.py
 
       - name: MCP stdio smoke test with DWG
         run: uv run python scripts/smoke_stdio.py
