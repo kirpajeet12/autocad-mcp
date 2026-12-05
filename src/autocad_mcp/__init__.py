@@ -31,6 +31,8 @@ logging.getLogger("ezdxf").setLevel(logging.WARNING)
 DRAWINGS_DIR = Path(os.path.expandvars(
     os.environ.get("AUTOCAD_MCP_DIR") or str(Path.home() / "AutoCAD-Claude"))).expanduser()
 AUTOCAD_APP = os.environ.get("AUTOCAD_APP") or "AutoCAD 2027"
+LINEA_APP = os.environ.get("LINEA_APP") or "Linea"
+LINEA_URL = os.environ.get("LINEA_URL") or launcher.LINEA_URL
 STARTUP_WAIT = float(os.environ.get("AUTOCAD_STARTUP_WAIT") or "20")
 UNITS = {"unitless": 0, "in": 1, "ft": 2, "mm": 4, "cm": 5, "m": 6}
 
@@ -704,6 +706,17 @@ def open_in_autocad() -> str:
     target = _last_dwg[0] if _last_dwg and _last_dwg[1] == _edits else _path
     _save(edit=False)
     return launcher.open_in_autocad(target, AUTOCAD_APP, startup_wait=STARTUP_WAIT)
+
+
+@mcp.tool(**_ann("Open in Linea"))
+def open_in_linea() -> str:
+    """Save and open the current drawing in Linea, the open-source CAD app (instead of, or
+    as well as, AutoCAD). Uses the running Linea app or its bridge; otherwise launches the
+    Linea desktop app. Linea shows 2D drawings, hatches, blocks and 3D meshes (3D solids
+    made with as="solid" only show in AutoCAD)."""
+    _require()
+    _save(edit=False)
+    return launcher.open_in_linea(_path, LINEA_APP, LINEA_URL)
 
 
 @mcp.tool(**_ann("Save drawing as"))
