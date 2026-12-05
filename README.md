@@ -33,6 +33,14 @@ It runs locally on your computer. No cloud service and no API keys are needed.
   don't carry the property.
 - **Nothing is overwritten.** `new_drawing`, `save_as` and `save_as_dwg` always write a new file;
   if the name exists they add ` (2)`, ` (3)`... and say so.
+- **Linked files stay where they are.** Raster images, PDF/DWF/DGN underlays and xrefs are usually
+  stored relative to the drawing (`images/plan.png`). They are looked up the way AutoCAD does,
+  first at the stored path relative to the *original* drawing's folder, then by file name in that
+  folder. In the working copy, and in every DXF or DWG saved from it, their paths are rewritten to
+  absolute paths of the original files, e.g. `P:/Projects/1234/images/plan.png`. Nothing is
+  copied, and the images are never written. `open_drawing`, `drawing_info`, `save_as` and
+  `save_as_dwg` list each one as found or missing. A revision handed to someone else therefore
+  points at your project folder: send it with the project, or re-path the images in AutoCAD.
 
 ## Requirements
 
@@ -308,7 +316,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `new_drawing(name, units="mm")` | Create a new DXF (AutoCAD 2018 format). Units: mm, cm, m, in, ft, unitless. Never overwrites |
 | `open_drawing(path)` | Open a DXF or DWG as a working DXF copy (the original is never changed; see [above](#your-original-files-are-never-changed)) |
 | `list_drawings()` | List DXF and DWG files in the drawings folder |
-| `drawing_info()` | Path, units, layers, entity counts and extents of the current drawing |
+| `drawing_info()` | Path, units, layers (ACI or true colour, off/frozen), model-space entity counts and extents, layout tabs (entities and viewports), text styles and whether their fonts are on this computer, linked images and xrefs (found/missing), proxy objects |
 | `add_layer(name, color, linetype, lineweight)` | Create or update a layer |
 | `add_entities(entities)` | Add many shapes in one call (see below) |
 | `list_entities(layer, entity_type, limit)` | List shapes with their geometry and handles |
@@ -317,7 +325,7 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `set_entity_props(handles, ...)` | Change layer, color or other properties |
 | `create_block(name, entities, base_point)` | Define a reusable block |
 | `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
-| `preview(width_px=1600, dark=False)` | Render the drawing to a PNG and return it |
+| `preview(width_px=1600, dark=False, layout=None, window=None)` | Render model space, a layout tab or a zoomed window to a PNG and return it (see [below](#previews-of-sheet-sets-and-large-drawings)) |
 | `open_in_autocad()` | Save and open the drawing in AutoCAD (Windows or Mac) |
 | `save_as(name)` | Save as a new DXF and make that the current file; never overwrites (a `.dwg` name works like `save_as_dwg`) |
 | `save_as_dwg(name, version=None)` | Write the drawing as a new DWG file; never overwrites (see below) |
@@ -341,6 +349,35 @@ on all of them.
 
 Colors can be AutoCAD color numbers (1 red, 2 yellow, 3 green, 4 cyan, 5 blue, 6 magenta,
 7 white/black, 8 gray) or names like `"red"`.
+
+### Previews of sheet sets and large drawings
+
+`preview()` shows all of model space. A sheet set drawn side by side in model space then comes
+out as a thin strip, so the result says when the extents are wider (or taller) than 4:1 or the
+drawing has several layout tabs, and lists the tabs. Two options narrow it down:
+
+- `layout="PL-03"` renders that paper-space tab as it plots: the sheet, its title block, and
+  what each viewport shows of model space. Layout names are not case-sensitive.
+- `window=[xmin, ymin, xmax, ymax]` zooms in on an area, in drawing units (in paper units
+  together with `layout`).
+
+Only entities that cross the window or a viewport are drawn, and frozen or off layers are
+skipped. The result text gives the area, the time, and how many entities were drawn and
+skipped. Background masks show in the drawing background colour (white, or black with
+`dark=True`): wipeouts, and MTEXT masks set to "use background" or to ACI 7 / true-colour white.
+ACI 7 lines and fills are black on white and white on black, the way AutoCAD plots them, and
+true-colour white stays white.
+
+Timings on a generated 8-sheet plumbing set of 100,000 entities (`scripts/bench_preview.py` on a Linux
+cloud VM; times vary by about a second between runs):
+
+| | Time |
+| --- | --- |
+| Previous `preview()` (all of model space) | 52 s |
+| `preview()` (all of model space) | 6 s |
+| `preview(layout="PL-03")` (one sheet, 12,500 entities in its viewport) | 2.5 s |
+| `preview(window=[0, 0, 36, 24])` | 2.2 s |
+| `open_drawing` / one edit / `drawing_info` | 7.5 s / 3.2 s / 0.7 s |
 
 ## Example usage
 
@@ -383,8 +420,13 @@ Download it from <https://www.opendesign.com/guestfiles/oda_file_converter>, the
 
 - **Windows:** run the `.msi`. It installs to `C:\Program Files\ODA\ODAFileConverter <version>\`,
   which the server finds by itself (newest version first).
-- **macOS:** run the `.pkg` (or open the `.dmg` and drag the app to Applications); pick arm64 for
-  Apple silicon or x64 for Intel. The server looks for
+- **macOS:** pick arm64 for Apple silicon or x64 for Intel. The download is usually a `.dmg`:
+  open it and drag `ODAFileConverter.app` to the Applications folder in your home folder
+  (`~/Applications`; create it if it doesn't exist). That needs no administrator password. Dragging
+  it to the main `/Applications` folder also works, but macOS may ask for an administrator
+  password. If
+  you got a `.pkg` instead, run it (it installs to `/Applications` and asks for an administrator
+  password; CI installs it this way). The server looks for
   `/Applications/ODAFileConverter.app` and `~/Applications/ODAFileConverter.app`. The converter
   may briefly show its window while it works.
 - **Linux:** install the `.deb` (e.g. `sudo apt install ./ODAFileConverter_*.deb`) or `.rpm` so
@@ -424,9 +466,11 @@ can still work with DWGs by saving them as DXF in AutoCAD (File > Save As > DXF)
 
 `scripts/dwg_check.py` shows what one of your drawings would lose in the connector's round trip,
 before you rely on it. It starts the connector the same way Cursor does, opens the DWG, saves it
-straight back as a new DWG, reopens that, and compares the two: layouts, entity types per layout,
-layers, xrefs, hatch patterns, block attributes, text, units, and proxy objects from AutoCAD MEP
-and other verticals. Everything happens in a temporary folder, and it checks the original's
+straight back as a new DWG, reopens that, and compares the two: layouts with their entity types and
+viewports, layers and their colours, xrefs, linked images and underlays (found or missing next to
+the original), text style fonts (found or missing on this computer), hatch patterns, block
+attributes, text, units, and proxy objects from AutoCAD MEP and other verticals. It then lists
+missing linked files and fonts. Everything happens in a temporary folder, and it checks the original's
 SHA-256 before and after (it exits with an error if the file changed). It needs uv and the
 [ODA File Converter](#install-the-oda-file-converter).
 
@@ -459,6 +503,12 @@ revision in AutoCAD to check how it looks.
 - Works with **DXF** files; **DWG** files need the ODA File Converter (see [DWG files](#dwg-files)).
   Objects that ezdxf doesn't support (for example some proxy objects from AutoCAD verticals) may
   not survive a DWG round-trip, so check the new revision in AutoCAD.
+- Previews are a check, not a plot. Xrefs are listed but not loaded, so they don't appear.
+  Fonts that aren't on this computer (often AutoCAD's SHX fonts) are replaced by a similar font;
+  `drawing_info` lists them. Plot style tables (CTB/STB), dimension text background fills and
+  hatch background colours are not applied.
+- The ODA File Converter leaves out xrefs that are defined but never inserted when it writes a
+  DWG; `dwg_check.py` reports this as a change in the xrefs.
 - Not live: the server edits the file and AutoCAD shows it when opened. If the drawing is already
   open in AutoCAD, close that tab and open it again (or run `REOPEN`) to see the latest changes.
   On Windows, a file that is open in another program may be locked; the server then reports that
@@ -480,7 +530,13 @@ uv sync
 uv run pytest                          # unit tests (AutoCAD and OS calls are mocked)
 uv run python scripts/smoke_stdio.py   # start the server over stdio and call its tools
 uv run python scripts/smoke_plugin.py  # launch it from a copied plugin folder like Cursor does
+uv run python scripts/bench_preview.py # time preview on a generated 100k-entity sheet set
 ```
+
+`tests/drawings.py` generates the plan sets the preview and `drawing_info` tests use: sheets side
+by side in model space with one layout and viewport each, wipeouts and masks over red lines (checked
+by pixel colour), images under `images/` relative to the drawing, a missing font, and found and
+missing xrefs.
 
 `tests/test_plugin.py` checks the plugin manifest, `mcp.json`, logo and skills against the Cursor
 plugin rules.

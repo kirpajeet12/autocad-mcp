@@ -23,7 +23,12 @@ the working DXF after every edit.
 
 - Call `drawing_info()` and note the **units**, **layers**, entity counts and extents. Work in
   the drawing's units (a 900 mm door is `900` in a mm drawing, `0.9` in a m drawing).
-- Call `preview()` and look at the image so you know what is already there.
+- Note the **layout tabs**, and tell the user about **missing** linked images, xrefs or fonts
+  that `drawing_info()` lists. Linked files keep pointing at the originals; never copy them.
+- Call `preview()` and look at the image so you know what is already there. For a sheet set
+  (several layout tabs, or the result says the extents are very wide), preview the sheet you
+  are working on with `preview(layout="<tab>")`, or zoom in with
+  `preview(window=[xmin, ymin, xmax, ymax])`.
 - Use `list_entities(layer=..., entity_type=...)` to find exact coordinates and handles of the
   objects you will change or align to.
 
@@ -37,8 +42,9 @@ the working DXF after every edit.
 
 ## 4. Check
 
-- Call `preview()` after each meaningful change and compare it with the request: positions,
-  sizes, dimensions and text. Fix problems before continuing.
+- Call `preview()` after each meaningful change, with a `window` around the change in large
+  drawings, and compare it with the request: positions, sizes, dimensions and text. Fix
+  problems before continuing.
 - Call `drawing_info()` to confirm entity counts and extents look right.
 
 ## 5. Save a new revision
