@@ -51,17 +51,19 @@ async def main() -> None:
         cwd = expand(cfg["cwd"], root) if "cwd" in cfg else None
         print(f"server '{name}': {command} {' '.join(args)}")
 
-        start = time.monotonic()
-        with anyio.fail_after(900):
-            async with stdio_client(StdioServerParameters(command=command, args=args,
-                                                          env=env, cwd=cwd)) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    tools = {t.name for t in (await session.list_tools()).tools}
-        print(f"started and listed {len(tools)} tools in {time.monotonic() - start:.1f}s")
-        missing = EXPECTED_TOOLS - tools
-        if missing:
-            raise SystemExit(f"missing tools: {sorted(missing)}")
+        params = StdioServerParameters(command=command, args=args, env=env, cwd=cwd)
+        # First launch creates the plugin's environment; the second is a restart with it in place.
+        for label in ("first start", "restart"):
+            start = time.monotonic()
+            with anyio.fail_after(900):
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        tools = {t.name for t in (await session.list_tools()).tools}
+            print(f"{label}: started and listed {len(tools)} tools in {time.monotonic() - start:.1f}s")
+            missing = EXPECTED_TOOLS - tools
+            if missing:
+                raise SystemExit(f"missing tools: {sorted(missing)}")
         venv = root / ".venv"
         if not venv.is_dir():
             raise SystemExit("uv did not create the environment inside the plugin folder")
