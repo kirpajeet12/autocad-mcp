@@ -35,6 +35,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from . import UNITS, _add_one, _ann, _color, _describe, _xy
+from .fonts import ensure_fonts
+
+# Load fonts now: dimensions measure their text when they're created, not only in preview.
+ensure_fonts()
 
 DATA_DIR = Path(os.environ.get("DXF_DATA_DIR") or "/tmp/dxf-drafter")
 TTL_SECONDS = float(os.environ.get("DXF_TTL_HOURS") or 72) * 3600

@@ -578,6 +578,9 @@ def preview(width_px: int = 1600, dark: bool = False) -> Image:
 
     if not 200 <= width_px <= 4000:
         raise DrawingError("width_px must be between 200 and 4000")
+    from .fonts import ensure_fonts
+
+    ensure_fonts()
     doc = _require()
     fig = plt.figure(figsize=(width_px / 100, width_px / 100 * 0.7), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
