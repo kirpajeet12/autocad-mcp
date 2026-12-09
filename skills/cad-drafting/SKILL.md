@@ -17,9 +17,13 @@ Use the `dxf-drafter` tools to build the drawing, check it, then hand it to Auto
 3. Add geometry in as few `add_entities` calls as possible. Batch every shape of a step
    into one call. Read the returned errors and fix any item that failed.
 4. For anything repeated (doors, windows, bolts, furniture), define it once with
-   `create_block` and place copies with `insert_block`.
+   `create_block` and place copies with `insert_block`. Draw doors and windows along
+   the block's x-axis and insert them with `cut_wall=true` (and `wall_thickness`) so the
+   wall lines are trimmed and the opening gets jambs; don't draw the gap by hand.
 5. Call `preview` and look at the image. Check proportions, overlaps, missing dimensions
-   and text that is too small or too large for the drawing size. Fix problems with
+   and text that is too small or too large for the drawing size. Then call
+   `check_drawing`: it lists every text or dimension value crossed by a line or
+   overlapping other text, with handles, which the image can hide. Fix problems with
    `list_entities`, `transform_entities`, `set_entity_props` or `delete_entities`, then
    preview again.
 6. When the drawing looks right, call `open_in_autocad` if the user wants it in AutoCAD.
