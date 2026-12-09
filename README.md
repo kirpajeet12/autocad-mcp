@@ -338,8 +338,9 @@ AutoCAD in `Program Files\Autodesk` (full AutoCAD before AutoCAD LT of the same 
 | `transform_entities(handles, ...)` | Move (`dx`, `dy`, `dz`), rotate (about z, x or y), scale or copy shapes |
 | `set_entity_props(handles, ...)` | Change layer, color or other properties |
 | `create_block(name, entities, base_point)` | Define a reusable block |
-| `insert_block(name, position, rotation, scale)` | Place a block in the drawing |
+| `insert_block(name, position, rotation, scale, cut_wall=False, opening_width, wall_thickness)` | Place a block; with `cut_wall` a door or window also trims the wall opening and adds jambs |
 | `preview(width_px=1600, dark=False)` | Render the drawing (plan view) to a PNG and return it |
+| `check_drawing()` | List text and dimension values crossed by a line or overlapping other text |
 | `add_3d_shapes(shapes)` | Add 3D shapes in one call: box, cylinder, cone, sphere, torus, pyramid, extrude, revolve, line3d, polyline3d, face3d (see [3D models](#3d-models)) |
 | `preview_3d(view="iso", width_px=1200, dark=False, layer=None)` | Shaded 3D render from an iso, top, front, side... view |
 | `measure_3d(handles=None)` | Volume, surface area and bounding box of 3D shapes |
@@ -554,7 +555,7 @@ Drawings are deleted after 72 hours.
 
 Tools: `new_drawing`, `import_dxf`, `drawing_info`, `add_layer`, `add_entities`,
 `list_entities`, `delete_entities`, `transform_entities`, `set_entity_props`, `create_block`,
-`insert_block`, `preview`, `export_dxf`. Every tool except `new_drawing` and `import_dxf`
+`insert_block`, `preview`, `check_drawing`, `export_dxf`. Every tool except `new_drawing` and `import_dxf`
 takes the `drawing_id`.
 
 Run it:

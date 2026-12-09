@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from autocad_mcp import dwg, launcher, solids
+from autocad_mcp import dwg, launcher, plan, solids
 
 import logging
 logging.getLogger("ezdxf").setLevel(logging.WARNING)
@@ -40,7 +40,8 @@ mcp = MCPServer(
         "Draw in AutoCAD on macOS or Windows, in 2D and 3D. Workflow: new_drawing or "
         "open_drawing -> add_layer -> add_entities (2D, batch many shapes in one call) and/or "
         "add_3d_shapes (boxes, cylinders, extrusions... as meshes or 3D solids) -> preview "
-        "(2D plan) or preview_3d (shaded 3D view) to check your work -> open_in_autocad. "
+        "(2D plan) or preview_3d (shaded 3D view) to check your work (check_drawing lists text "
+        "crossed by lines) -> open_in_autocad. "
         "Use set_view to make AutoCAD open on an isometric view for 3D models. Every edit auto-saves the DXF. Coordinates are in the "
         "drawing's units. Entities are identified by their handle (hex string). "
         "open_drawing reads a DXF or DWG into a working DXF copy in the drawings folder (the "
@@ -552,16 +553,46 @@ def create_block(name: str, entities: list[dict], base_point: list[float] | None
 
 @mcp.tool(**_ann("Insert block"))
 def insert_block(name: str, position: list[float], rotation: float = 0, scale: float = 1,
-                 layer: str = "0") -> str:
-    """Insert a block reference."""
+                 layer: str = "0", cut_wall: bool = False, opening_width: float | None = None,
+                 wall_thickness: float | None = None) -> str:
+    """Insert a block reference.
+    cut_wall: for a door or window, also trim the wall lines under it and close the cut
+    ends with jamb lines. The opening runs along the block's x-axis (rotated with it):
+    the block's width, or opening_width from the insertion point. Walls are lines or
+    straight polyline segments parallel to that axis within wall_thickness of the
+    insertion point (default half the opening width). Insert on a wall face or centre."""
     doc = _require()
     if name not in doc.blocks:
         raise DrawingError(f"No block named '{name}'. Define it with create_block first.")
     msp = doc.modelspace()
     ref = msp.add_blockref(name, _xy(position), dxfattribs={
         "rotation": rotation, "xscale": scale, "yscale": scale, "layer": layer})
+    note = ""
+    if cut_wall:
+        try:
+            note = _opening_note(plan.cut_opening(doc, ref, opening_width, wall_thickness))
+        except ValueError as e:
+            msp.delete_entity(ref)
+            raise DrawingError(str(e)) from None
     _save()
-    return f"Inserted '{name}' handle {ref.dxf.handle}"
+    return f"Inserted '{name}' handle {ref.dxf.handle}" + note
+
+
+def _opening_note(r: dict) -> str:
+    if not r["wall_lines_cut"]:
+        return (". No wall lines found under it to cut: check rotation (the opening runs "
+                "along the block's x-axis), position, or wall_thickness.")
+    return (f". Cut a {r['opening_width']:g} opening through {r['wall_lines_cut']} wall "
+            f"line(s), added {r['jambs_added']} jamb(s).")
+
+
+@mcp.tool(**_ann("Check drawing", read_only=True))
+def check_drawing() -> dict:
+    """Measured check to run with preview: lists text and dimension values whose box is
+    crossed by a line (walls, other dimensions, block geometry) or that overlap other
+    text, with handles and positions so you can move them. Empty list = no clashes."""
+    issues = plan.find_text_clashes(_require())
+    return {"clashes": len(issues), "issues": issues}
 
 
 @mcp.tool(**_ann("Preview drawing", read_only=True))
