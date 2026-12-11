@@ -577,12 +577,19 @@ The MCP endpoint is `/mcp`, downloads are served from `/files/<drawing_id>/<name
 | `DXF_TTL_HOURS` | `72` | Drawings older than this are deleted |
 | `DXF_MAX_DRAWINGS` | `5000` | Most drawings stored at once |
 | `DXF_S3_BUCKET` | none | Store drawings in this S3 bucket (under `drawings/`) instead of on disk; expire them with a bucket lifecycle rule |
+| `OPENAI_APPS_CHALLENGE` | none | Domain verification token from the OpenAI plugin portal, served as plain text at `/.well-known/openai-apps-challenge` |
 
 ### Hosted instance
 
-A hosted instance runs on AWS Lambda (Lambda Web Adapter + S3). It is available as a custom
-connector (in Claude: Settings > Connectors > Add custom connector), and its Claude directory
-listing is in review. No sign-in is needed. To deploy your own, run `deploy/aws/build.sh` and
+A hosted instance runs on AWS Lambda (Lambda Web Adapter + S3). No sign-in is needed. It works
+in any client that accepts a remote MCP server:
+
+- **Claude:** Settings > Connectors > Add custom connector. Directory listing in review.
+- **ChatGPT:** Settings > Apps > Advanced settings > Developer mode, then create an app with the
+  server URL and "No authentication". Directory listing in preparation.
+- **Grok:** grok.com/connectors > New Connector > Custom, then paste the server URL.
+
+Ask in an issue for the server URL, or deploy your own. To deploy your own, run `deploy/aws/build.sh` and
 follow the notes at the top of it.
 
 ## Development
