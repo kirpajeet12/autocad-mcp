@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 5 December 2026_
+_Last updated: 11 December 2026_
 
 DXF Drafter comes in two forms: a local plugin (the `autocad-mcp` server) that runs entirely
 on your own computer (Windows or Mac), and a hosted connector that runs on a server. The
@@ -48,8 +48,11 @@ Drawings stay on your computer until you delete them. The plugin keeps no other 
   the service running. They are not shared or sold.
 - **Retention:** drawings are deleted automatically after 72 hours. Download links stop
   working when the drawing is deleted.
+- **AI client:** the hosted connector is used from an AI assistant such as Claude, ChatGPT
+  or Grok. The tool results (drawing details, preview images and download links) go to that
+  assistant as part of your conversation and are handled under its own privacy terms.
 - **Sharing:** nothing is shared with third parties, apart from the hosting provider that
-  runs the server. Anyone who has a drawing's download link can download that drawing, so
+  runs the server (Amazon Web Services). Anyone who has a drawing's download link can download that drawing, so
   only share links you mean to share.
 
 ## Contact

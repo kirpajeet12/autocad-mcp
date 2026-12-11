@@ -12,6 +12,8 @@ Environment:
   DXF_TTL_HOURS     drawings older than this are deleted (default 72)
   DXF_S3_BUCKET     store drawings in this S3 bucket (expiry via a lifecycle rule)
   BLOB_READ_WRITE_TOKEN  store drawings in Vercel Blob
+  OPENAI_APPS_CHALLENGE  domain verification token from the OpenAI plugin portal, served
+                    at /.well-known/openai-apps-challenge
 """
 
 from __future__ import annotations
@@ -483,6 +485,16 @@ async def download(request: Request) -> Response:
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", request.path_params["file_name"]) or "drawing.dxf"
     return Response(data, media_type="application/dxf",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@mcp.custom_route("/.well-known/openai-apps-challenge", methods=["GET"])
+async def openai_apps_challenge(request: Request) -> Response:
+    # OpenAI's plugin portal checks that we control this host: it expects the exact token
+    # as plain text, nothing else.
+    token = (os.environ.get("OPENAI_APPS_CHALLENGE") or "").strip()
+    if not token:
+        return PlainTextResponse("Not found", status_code=404)
+    return PlainTextResponse(token)
 
 
 @mcp.custom_route("/health", methods=["GET"])
